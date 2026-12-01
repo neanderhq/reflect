@@ -8,7 +8,7 @@ description: |
 
   Turn a released review into a development goal with a dated action. Between cycles, ask a coworker for private, in-app advice.
 
-  Explore with a fictional team, an active review cycle and released results. Email delivery and unattended reminders use your own provider and scheduler configuration.
+  Set up a company, invite reviewers and run the first cycle with Neander-managed sign-in, email and scheduled reminders. A separate fictional team helps demonstrate the review workflow.
 category: People & HR
 best_for: People teams and managers running structured performance reviews
 features:
@@ -24,7 +24,7 @@ included:
   - Performance review workspace with development goals, HR closeout and private advice
   - PostgreSQL migrations
   - Fictional team, active review cycle and released results
-  - Provider email and scheduler configuration guide
+  - Company setup and addressed reviewer invitations
 thumbnail: .neander/thumbnail.png
 screenshots:
   - .neander/screenshots/development-goal-from-results.png

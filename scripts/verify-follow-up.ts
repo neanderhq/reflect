@@ -49,6 +49,16 @@ export async function verifyFollowUp(browser: Browser, origin: string, password:
   const shot = async (page: Page, name: string, fullPage = false) => {
     if (capture) await page.screenshot({ path: join(capture, 'screenshots', name + '.png'), fullPage });
   };
+  const openAdviceWithKeyboard = async (page: Page) => {
+    const navigation = page.getByRole('navigation', { name: 'Main navigation' });
+    const advice = navigation.getByRole('button', { name: /^Advice/ });
+    await navigation.getByRole('button', { name: 'Development Actions' }).focus();
+    await page.keyboard.press('Tab');
+    await expect(advice).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('heading', { name: 'Private advice', exact: true })).toBeVisible();
+    await fitPhone(page);
+  };
 
   try {
     await signIn(alex, origin, 'alex@reflect.test', password);
@@ -179,7 +189,7 @@ export async function verifyFollowUp(browser: Browser, origin: string, password:
     await hrDesktop.keyboard.press('Escape');
     console.log('PASS: HR-only readiness, keyboard first release, stale-batch recovery and employee acknowledgment');
 
-    await openView(alex, /^Advice/, 'Private advice');
+    await openAdviceWithKeyboard(alex);
     const create = alex.getByRole('button', { name: 'New request' });
     const compose = alex.getByRole('dialog', { name: 'Ask for private advice' });
     async function send(question: string, checkValidation = false) {
@@ -212,7 +222,7 @@ export async function verifyFollowUp(browser: Browser, origin: string, password:
     await blair.reload();
     const inbox = blair.getByRole('navigation').getByRole('button', { name: /^Advice/ });
     await expect(inbox).toHaveAccessibleName(/1 request awaiting your reply/);
-    await openView(blair, /^Advice/, 'Private advice');
+    await openAdviceWithKeyboard(blair);
     await expect(blair.getByText(question, { exact: true })).toBeVisible();
     await signIn(blairDesktop, origin, 'blair@reflect.test', password);
     await openView(blairDesktop, /^Advice/, 'Private advice');
