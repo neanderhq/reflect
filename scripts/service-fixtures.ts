@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, open, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { randomUUID } from 'node:crypto';
@@ -40,7 +40,7 @@ export async function startAuthFixture(runtimeHost = '127.0.0.1') {
     auth:{host:'127.0.0.1',port:authPort},hub:{host:'127.0.0.1',port:hub},
     logging:{host:'127.0.0.1',port:logging},ui:{enabled:false},singleProjectMode:true,
   }}));
-  const log = await open(logPath,'w',0o600);
+  const log = await open(logPath,'wx+',0o600);
   const processHandle = spawn(process.execPath,[
     require.resolve('firebase-tools/lib/bin/firebase.js'),'emulators:start','--only','auth','--project',projectId,'--config',config,
   ],{cwd:directory,env:{...process.env,CI:'true',FIREBASE_CLI_DISABLE_UPDATE_CHECK:'true'},stdio:['ignore',log.fd,log.fd]});
@@ -57,7 +57,12 @@ export async function startAuthFixture(runtimeHost = '127.0.0.1') {
     const host = '127.0.0.1:' + authPort;
     let ready = false;
     for (let attempt=0;attempt<100;attempt++) {
-      if (processHandle.exitCode !== null) throw new Error((await readFile(logPath,'utf8')).slice(-1800));
+      if (processHandle.exitCode !== null) {
+        const buffer = Buffer.alloc(1800);
+        const {size} = await log.stat();
+        const {bytesRead} = await log.read(buffer,0,buffer.length,Math.max(0,size-buffer.length));
+        throw new Error(buffer.toString('utf8',0,bytesRead));
+      }
       try { if ((await fetch(`http://${host}/emulator/v1/projects/${projectId}/config`)).ok) { ready=true; break; } } catch {}
       await delay(200);
     }
