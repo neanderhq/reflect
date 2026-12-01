@@ -2,7 +2,7 @@ export type Role = 'hr_admin' | 'manager' | 'employee';
 export type ReviewType = 'self' | 'manager' | 'upward' | 'peer';
 export const reviewTypes: ReviewType[] = ['self', 'manager', 'upward', 'peer'];
 export interface Entity { id: string }
-export interface Person extends Entity { email: string; name: string; team: string; title: string; managerId: string | null; role: Role; active: boolean; passwordHash: string; authVersion: number; revision?: number }
+export interface Person extends Entity { email: string; name: string; team: string; title: string; managerId: string | null; role: Role; active: boolean; passwordHash: string; managedUid?: string; authVersion: number; revision?: number }
 export interface Question { id: string; text: string; kind: 'written' | 'rating'; required: boolean }
 export interface Template extends Entity { name: string; version: number; family: string; role: Role | 'all'; type: ReviewType; questions: Question[] }
 export interface Snapshot { id: string; name: string; team: string; managerId: string | null; role: Role }

@@ -52,7 +52,7 @@ export function validatePeople(s:State,rows:Record<string,string>[]) {
  for(let i=0;i<rows.length;i++) {try {
    const r=rows[i]; const e=email(r.email);requireThat(!addresses.has(e),'DUPLICATE_EMAIL');addresses.add(e);
    requireThat(roles.includes(r.role),'INVALID_ROLE');requireThat(r.active==='true'||r.active==='false','INVALID_ACTIVE');requireThat(text(r.full_name,120),'NAME_REQUIRED');
-   const current=next.find(p=>p.email===e); const person:Person={id:current?.id||uid(),email:e,name:text(r.full_name,120),team:text(r.team,100),title:text(r.title,120),managerId:null,role:r.role as Person['role'],active:r.active==='true',passwordHash:current?.passwordHash||'',authVersion:current?.authVersion||0,revision:current?.revision||0};
+   const current=next.find(p=>p.email===e); const person:Person={id:current?.id||uid(),email:e,name:text(r.full_name,120),team:text(r.team,100),title:text(r.title,120),managerId:null,role:r.role as Person['role'],active:r.active==='true',passwordHash:current?.passwordHash||'',...(current?.managedUid?{managedUid:current.managedUid}:{}),authVersion:current?.authVersion||0,revision:current?.revision||0};
    normalized.push({row:i+2,person,managerEmail:r.manager_email?email(r.manager_email):''});
    if(current)next[next.indexOf(current)]=person;else next.push(person);
  }catch(e){errors.push({row:i+2,message:e instanceof AppError?e.code:'INVALID_ROW'});}}
@@ -187,8 +187,24 @@ export async function operation(actor:Actor,command:string,input:Record<string,u
  }
  case 'release.batch': {hr(p);result=publishReadyPackets(s,p,cycle(s,id(input.cycleId)),input.selection);break;}
  case 'acknowledge': {const packet=s.packets.find(x=>x.id===input.id&&x.subjectId===p.id);requireThat(packet,'NOT_FOUND',404);open(cycle(s,packet.cycleId));if(!s.acknowledgments.some(x=>x.packetId===packet.id)){s.acknowledgments.push({id:uid(),packetId:packet.id,subjectId:p.id,at:now()});audit(s,p,'packet.acknowledged',packet.id);}break;}
- case 'people.preview':case 'people.apply': {hr(p);const {errors,next}=validatePeople(s,parsePeople(input.csv));if(command==='people.preview')return {errors,directoryVersion:directoryVersion(s),rows:next.map(({passwordHash,authVersion,...r})=>r)};requireThat(input.directoryVersion===directoryVersion(s),'REVISION_CONFLICT',409);requireThat(!errors.length,'CSV_VALIDATION_FAILED',422);for(const person of next){const old=s.people.find(p=>p.id===person.id);if(old&&JSON.stringify(old)!==JSON.stringify(person)){person.authVersion++;person.revision=(old.revision||0)+1;audit(s,p,'person.access_changed',person.id);}}
+ case 'people.preview':case 'people.apply': {hr(p);const {errors,next}=validatePeople(s,parsePeople(input.csv));if(command==='people.preview')return {errors,directoryVersion:directoryVersion(s),rows:next.map(({passwordHash,managedUid,authVersion,...r})=>r)};requireThat(input.directoryVersion===directoryVersion(s),'REVISION_CONFLICT',409);requireThat(!errors.length,'CSV_VALIDATION_FAILED',422);for(const person of next){const old=s.people.find(p=>p.id===person.id);if(old&&JSON.stringify(old)!==JSON.stringify(person)){person.authVersion++;person.revision=(old.revision||0)+1;audit(s,p,'person.access_changed',person.id);}}
  s.people=next;stale(s);audit(s,p,'people.imported',p.id);break;}
+ case 'person.create': {
+  hr(p);
+  const address=email(input.email);
+  requireThat(!s.people.some(person=>person.email===address),'DUPLICATE_EMAIL',409);
+  const managerId=input.managerId?id(input.managerId):null;
+  const manager=managerId?s.people.find(person=>person.id===managerId&&person.active&&person.role!=='employee'):undefined;
+  requireThat(!managerId||manager,'INVALID_MANAGER');
+  const {errors,next}=validatePeople(s,[{
+    email:address,full_name:text(input.name,120),team:text(input.team,100),title:text(input.title,120),
+    manager_email:manager?.email||'',role:text(input.role),active:'true',
+  }]);
+  requireThat(!errors.length,'PEOPLE_VALIDATION_FAILED',422);
+  const person=next.find(entry=>entry.email===address)!;
+  s.people=next;audit(s,p,'person.created',person.id);
+  result={id:person.id};break;
+ }
  case 'person.update': {hr(p);const person=s.people.find(x=>x.id===input.id);requireThat(person,'NOT_FOUND',404);rev({revision:person.revision||0},input.revision);const rows=[{email:person.email,full_name:text(input.name,120),team:text(input.team,100),title:text(input.title,120),manager_email:input.managerId?s.people.find(x=>x.id===input.managerId)?.email||'invalid':'',role:text(input.role),active:String(input.active)}];requireThat(typeof input.active==='boolean');const {errors,next}=validatePeople(s,rows);requireThat(!errors.length,'PEOPLE_VALIDATION_FAILED',422);const updated=next.find(x=>x.id===person.id)!;updated.authVersion++;updated.revision=(person.revision||0)+1;s.people=next;stale(s);audit(s,p,'person.access_changed',person.id);break;}
  case 'advice.send': result=sendAdvice(s,p,input);break;
  case 'advice.reply': result=resolveAdvice(s,p,input,'answered');break;

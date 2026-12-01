@@ -37,7 +37,7 @@ async function main(){
   [{...clean,NODE_ENV:'development',APP_ENV:'',PGLITE_DIR:''},'DATABASE_NOT_CONFIGURED'],
  ] as const){const result=spawnSync(process.execPath,['--import','tsx',process.argv[1],'child',expected],{env,encoding:'utf8'});assert.equal(result.status,0,result.stderr);}
  const startup=spawnSync(process.execPath,['--import','tsx',process.argv[1],'startup'],{env:{...clean,NODE_ENV:'production',NEXT_RUNTIME:'nodejs',NEXT_PHASE:'',DATABASE_URL:'postgresql://unused.invalid/test'},encoding:'utf8'});
- assert.equal(startup.status,0,startup.stderr);assert.match(startup.stderr,/lattice_scheduler_start skipped/);
+ assert.equal(startup.status,0,startup.stderr);assert.equal(startup.stderr,'','Startup without a managed Scheduler target must not poll or connect');
  // One process owns a PGlite folder: while a holder runs, a second opener fails fast instead of corrupting data.
  mkdirSync('.test-data', { recursive: true });
  const dir=mkdtempSync('.test-data/lock-guard-'),lock=pgliteLockPath(dir);
