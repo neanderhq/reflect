@@ -15,6 +15,18 @@ secrets:
   neander_environment:
     file: /run/neander/secrets/neander_environment
 x-neander:
+  contract_version: 2
+  managed_services:
+    web: [auth, email, scheduling]
+  functions:
+    reflect-outbox:
+      source: lambda
+      runtime: nodejs22.x
+      handler: outbox.handler
+      environment:
+        REFLECT_JOBS_URL:
+          binding: public_origin
+          path: /api/jobs
   ingress:
     service: web
     port: 8080
@@ -56,27 +68,13 @@ x-neander:
     provider: null
     generator: opaque-random
   - service: web
-    name: CRON_SECRET
-    required: false
-    source: user
-    provider: null
-  - service: web
-    name: EMAIL_PROVIDER
-    required: false
-    source: user
-    provider: null
-  - service: web
-    name: EMAIL_API_KEY
-    required: false
-    source: user
-    provider: null
-  - service: web
-    name: EMAIL_FROM
-    required: false
-    source: user
-    provider: null
+    name: REFLECT_OUTBOX_FUNCTION_ARN
+    required: true
+    source: provisioned
+    provider: Neander
+    binding: function_arn
+    resource: reflect-outbox
   probes:
   - path: /api/health
     success_status_range: 2xx
   migration: nextjs-drizzle
-  # Server-side values; email remains disabled until an approved integration is verified.

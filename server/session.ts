@@ -1,12 +1,14 @@
 import { createHash, randomBytes, scrypt as rawScrypt, timingSafeEqual, createCipheriv, createDecipheriv } from 'node:crypto';
 import { and, eq, gt, sql } from 'drizzle-orm';
 import { Database, getDb, waitForDbReady } from './db';
-import { sessions, throttles, tokens } from './schema';
+import { sessions, throttles, tokens, people } from './schema';
+import { verifyNativeSession } from './native-auth';
 import { Actor, State, requireThat } from './model';
 const scrypt=(password:string,salt:string,length:number)=>new Promise<Buffer>((resolve,reject)=>rawScrypt(password,salt,length,{N:32768,r:8,p:1,maxmem:64*1024*1024},(error,key)=>error?reject(error):resolve(key)));
 export const digest=(v:string)=>createHash('sha256').update(v).digest('hex');
 export const secret=()=>randomBytes(32).toString('base64url');
-export async function passwordHash(password:unknown) {requireThat(typeof password==='string'&&password.length>=12&&password.length<=256,'PASSWORD_LENGTH_12_256');const salt=randomBytes(16).toString('hex');const key=await scrypt(password,salt,64) as Buffer;return `${salt}:${key.toString('hex')}`;}
+export function validatePassword(password: unknown) {requireThat(typeof password==='string'&&password.length>=12&&password.length<=256,'PASSWORD_LENGTH_12_256');return password;}
+export async function passwordHash(value:unknown) {const password=validatePassword(value);const salt=randomBytes(16).toString('hex');const key=await scrypt(password,salt,64) as Buffer;return `${salt}:${key.toString('hex')}`;}
 export async function verifyPassword(password:unknown,hash:string) {if(typeof password!=='string'||password.length>256)return false;const [salt,key]=hash.split(':');const value=await scrypt(password,salt||'00000000000000000000000000000000',64) as Buffer;return !!key&&key.length===128&&timingSafeEqual(value,Buffer.from(key,'hex'));}
 export async function throttle(key:string,limit=10,windowMs=900000) {
  await waitForDbReady();
@@ -15,7 +17,11 @@ export async function throttle(key:string,limit=10,windowMs=900000) {
  requireThat(row.count<=limit,'RATE_LIMITED',429);
 }
 export async function newSession(db:Database,actor:Actor,version:number) {const value=secret();await db.insert(sessions).values({hash:digest(value),companyId:actor.companyId,personId:actor.personId,version,expires:new Date(Date.now()+8*3600000)});return value;}
-export async function actorFromToken(value:string|undefined):Promise<Actor> {requireThat(value&&value.length<200,'UNAUTHENTICATED',401);await waitForDbReady();const [session]=await getDb().select().from(sessions).where(and(eq(sessions.hash,digest(value)),gt(sessions.expires,new Date())));requireThat(session,'UNAUTHENTICATED',401);return {companyId:session.companyId,personId:session.personId,sessionHash:session.hash,version:session.version};}
+export async function actorFromToken(value:string|undefined):Promise<Actor> {requireThat(value&&value.length<200,'UNAUTHENTICATED',401);await waitForDbReady();const [session]=await getDb().select().from(sessions).where(and(eq(sessions.hash,digest(value)),gt(sessions.expires,new Date())));requireThat(session,'UNAUTHENTICATED',401);
+ const [row]=await getDb().select().from(people).where(and(eq(people.companyId,session.companyId),eq(people.id,session.personId)));
+ requireThat(row?.data.active&&row.data.authVersion===session.version,'SESSION_REVOKED',401);
+ if(row.data.managedUid)await verifyNativeSession(row.data.managedUid,new Date(session.expires.getTime()-8*3600000));
+ return {companyId:session.companyId,personId:session.personId,sessionHash:session.hash,version:session.version};}
 export async function checkSessionInTransaction(actor:Actor,db:Database,s:State) {
  requireThat(actor.sessionHash,'UNAUTHENTICATED',401);const [session]=await db.select().from(sessions).where(and(eq(sessions.hash,actor.sessionHash),gt(sessions.expires,new Date())));const person=s.people.find(p=>p.id===actor.personId&&p.active);
  requireThat(session&&session.companyId===actor.companyId&&session.personId===actor.personId&&person&&person.authVersion===session.version,'SESSION_REVOKED',401);

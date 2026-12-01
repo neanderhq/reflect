@@ -2,17 +2,17 @@
 
 A performance review app for HR, managers and employees, inspired by Lattice and built with [Neander](https://neander.ai).
 
-![Reflect overview](.neander/thumbnail.png)
+![Reflect development goal and its linked action](.neander/thumbnail.png)
 
 Plan review cycles, collect self/manager/upward/peer feedback, calibrate summaries, release results and track development actions. Reflect includes role-scoped access, private drafts, versioned result packets, acknowledgments, CSV imports, privacy-aware reports, CSV/PDF exports and an email outbox.
 
-This repository is a reusable Neander template and a standalone Next.js application. Using it in Neander copies a registered source revision into a normal project with fresh Git history. Normal Publish deploys the app with its database migrations and fictional sample data; subsequent prompting, code edits and republishing use the usual project workflow. Existing projects do not automatically receive later template changes.
+This repository is a reusable Neander template for a Next.js application. Using it in Neander copies a registered source revision into a normal project with fresh Git history. Normal Publish deploys the app with its database migrations and fictional sample data; subsequent prompting, code edits and republishing use the usual project workflow. Existing projects do not automatically receive later template changes.
 
 Reflect is not affiliated with Lattice. [Source provenance](docs/source-provenance.md) records the delivered source revision and attribution.
 
 ## Run locally
 
-Use Node **24.22.3**, pnpm **11.18.0**, and Docker for PostgreSQL. No email provider or scheduler account is needed to explore the app.
+Use Node **24.22.3**, pnpm **11.18.0**, and Docker for PostgreSQL. The production qualification uses the Firebase Auth emulator, a disposable PostgreSQL database and fictional native email and scheduling fixtures.
 
 ```sh
 corepack enable
@@ -27,7 +27,7 @@ pnpm db:seed
 pnpm dev
 ```
 
-Open <http://127.0.0.1:3000/login>. The sample workspace ID is **`reflect-demo`**:
+Sign in on a Neander preview or published app. The local commands above prepare an isolated database. Use `pnpm test:production` with the test recipe for fixture-backed local sign-in. The sample workspace ID is **`reflect-demo`**:
 
 | Role | Email |
 | --- | --- |
@@ -50,10 +50,9 @@ Local Compose is separate from the production recipe. Stop only this project's d
 | `DATABASE_URL` | Provisioned PostgreSQL/Neon |
 | `APP_ORIGIN` | Provisioned public app origin |
 | `AUTH_TOKEN_KEY`, `HR_SETUP_KEY`, `SCHEDULER_SECRET`, `DEMO_PASSWORD` | Generated independently per deployment |
-| `EMAIL_PROVIDER`, `EMAIL_API_KEY`, `EMAIL_FROM` | Optional owner-configured Resend/Brevo account and verified sender |
-| `CRON_SECRET` | Optional owner-configured scheduler secret, at least 32 characters |
+| Managed Auth, SES, Scheduler and declared function target | Provisioned by Neander through contract version 2 |
 
-Email remains visibly disabled until configured. Invitations and password recovery need an email provider. The in-process timer runs only while the app has CPU; scale-to-zero deployments need an owner-controlled scheduler to POST `/api/jobs` with a bearer `CRON_SECRET` or `SCHEDULER_SECRET`. The template neither ships provider credentials nor creates external jobs. See [operations and recovery](docs/handover.md).
+Neander provisions the native bindings. Reflect uses its managed identity tenant, transactional SES sender and the declared outbox function. Missing delivery bindings remain visible in the outbox. No separate cloud credentials or scheduler setup are required from the project owner. See [operations and recovery](docs/handover.md).
 
 To start a new empty workspace instead of using the fictional team, use **Set up a new workspace** on the login page with your deployment's `HR_SETUP_KEY`.
 
@@ -68,7 +67,7 @@ node tests/standalone-artifacts.mjs
 
 The application suite exercises real disposable disk-backed PGlite/PostgreSQL-compatible storage, role/privacy policies, conflict handling, workflow transitions, email rendering and backup/restore with mocked email delivery. Production always requires PostgreSQL; the embedded database is restricted to synthetic local/testing use.
 
-`pnpm test:template` is the production-image test used by template verification. It requires the shared verifier's disposable database, generated environment bundle and `NEANDER_TEMPLATE_IMAGE`; it checks browser login, populated data, HR/manager/employee permissions, repeat seeding and edit persistence across container restart. The public GitHub workflow runs the same test against native Linux/amd64 with PostgreSQL. Neander's private publisher additionally verifies the exact committed source and uploads registered releases; no private tooling or cloud credentials live here.
+`pnpm test:template` is the production-image test used by template verification. It requires the shared verifier's disposable database, generated environment bundle and `NEANDER_TEMPLATE_IMAGE`; it checks browser login, populated data, HR/manager/employee permissions, repeat seeding and edit persistence across container restart. It also creates a company from an empty database and opens a delivered invitation and released result using isolated service fixtures. The public GitHub workflow runs the same test against native Linux/amd64 with PostgreSQL. Neander's private publisher additionally verifies the exact committed source and uploads registered releases; no private tooling or cloud credentials live here.
 
 See [verification scope](docs/status.md) for provider and hosted-environment limits.
 
