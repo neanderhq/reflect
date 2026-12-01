@@ -15,6 +15,7 @@ import { operation } from '../server/service';
 import { login, setup, invite, recover, redeem, logout } from '../server/auth';
 import { actorFromToken, digest, newSession } from '../server/session';
 import { configuredMail, disabledMail, runOutbox, DeliveryError, type Mail, type MailProvider } from '../server/notifications';
+import { renderEmail } from '../server/email-template';
 import { outboxProof } from '../server/scheduler';
 import { useIdentityFixture } from './support/identity';
 import { GET as getWorkspace, POST as postWorkspace } from '../app/api/workspace/route';
@@ -189,12 +190,13 @@ async function main(){
  await runOutbox(disabledMail);assert.ok((await state()).notices.some(n=>n.status==='disabled'&&n.diagnostic==='not delivered / provider not configured'));assert.ok(!(await state()).notices.some(n=>n.status==='sent'));
  assert.equal((await snapshot(hrCookie)).mailEnabled,false);assert.ok((await snapshot(hrCookie)).outbox.length>0);assert.equal((await snapshot(cookies.manager)).outbox.length,0);
  process.env.AWS_REGION='us-east-1';process.env.NEANDER_EMAIL_FROM='reflect@sender.test';process.env.AWS_SES_CONFIGURATION_SET='reflect-native';
- const sample={to:'recipient@receiver.test',subject:'Test',text:'Synthetic only',idempotencyKey:'stable-key'};
+ const sample={to:'recipient@receiver.test',...renderEmail({kind:'invite',url:'https://reflect.example.test/login?token=fictional&kind=invite',company:'Pine Workshop'}),idempotencyKey:'stable-key'};
  await configuredMail(async command=>{
    assert.equal(command.input.FromEmailAddress,'reflect@sender.test');
    assert.equal(command.input.ConfigurationSetName,'reflect-native');
    assert.deepEqual(command.input.Destination?.ToAddresses,[sample.to]);
    assert.equal(command.input.Content?.Simple?.Body?.Text?.Data,sample.text);
+   assert.equal(command.input.Content?.Simple?.Body?.Html?.Data,sample.html);
    return {MessageId:'fixture-message'};
  }).send(sample);
  const errorStatus=(status:number)=>async()=>{throw Object.assign(new Error('SES fixture response'),{$metadata:{httpStatusCode:status}});};
@@ -204,9 +206,22 @@ async function main(){
  await assert.rejects(configuredMail(async()=>({})).send(sample),/DELIVERY_UNCERTAIN/);
  const sent:Mail[]=[];const good:MailProvider={enabled:true,send:async mail=>{sent.push(mail);}};
  const beforeDispatch=(await state()).assignments.find(a=>a.cycleId===reminderCycle.id&&a.authorId===hr.personId&&a.type==='self')!;await command(hr,'review.submit',{id:beforeDispatch.id,revision:0,answers:{[beforeDispatch.questions[0].id]:'Submitted before dispatch'}});assert.ok((await state()).notices.filter(n=>n.assignmentId===beforeDispatch.id).length>=2);assert.ok((await state()).notices.filter(n=>n.assignmentId===beforeDispatch.id).every(n=>n.status==='stale'));assert.ok(!(await snapshot(hrCookie)).notices.some((n:any)=>n.href.includes(beforeDispatch.id)));
+ const priorAttempt=await transaction(company,s=>{
+   const notice=s.notices.find(n=>n.kind==='reminder'&&n.status==='disabled')!;
+   assert.ok(notice);
+   Object.assign(notice,{attempts:1,status:'failed',diagnostic:'DELIVERY_REJECTED',nextAttempt:at(30)});
+   delete notice.emailFormat;
+   return structuredClone(notice);
+ });
  const rejection:MailProvider={enabled:true,send:async()=>{throw new DeliveryError(true);}};
- await runOutbox(rejection);const failed=(await state()).notices.find(n=>n.status==='failed'&&n.diagnostic==='DELIVERY_REJECTED')!;assert.ok(failed);await command(hr,'outbox.retry',{id:failed.id});
+ await runOutbox(rejection);const failed=(await state()).notices.find(n=>n.status==='failed'&&n.diagnostic==='DELIVERY_REJECTED'&&n.emailFormat===2)!;assert.ok(failed);await command(hr,'outbox.retry',{id:failed.id});
+ await command(hr,'outbox.retry',{id:priorAttempt.id});
  await Promise.all([runOutbox(good),runOutbox(good)]);assert.equal(new Set(sent.map(m=>m.idempotencyKey)).size,sent.length);
+ const legacy=sent.find(m=>m.idempotencyKey===company+':'+priorAttempt.key)!;
+ assert.deepEqual(legacy,{to:(await state()).people.find(p=>p.id===priorAttempt.recipientId)!.email,
+   ...renderEmail({kind:priorAttempt.kind,url:process.env.APP_ORIGIN+priorAttempt.href,company:'Workflow company',format:1}),
+   idempotencyKey:company+':'+priorAttempt.key});
+ assert.match(sent.find(m=>m.idempotencyKey===company+':'+failed.key)!.html,/data-email-preheader/);
  const sentCount=sent.length;await runOutbox(good);assert.equal(sent.length,sentCount);
  let rState=await state();assert.ok(!sent.some(n=>n.idempotencyKey.includes(beforeDispatch.id)));
  // Persist a claimed notice to simulate a process crash, and prove it is not automatically resent.

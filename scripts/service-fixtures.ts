@@ -86,7 +86,7 @@ export async function startAuthFixture(runtimeHost = '127.0.0.1') {
   }
 }
 
-type Message = { Destination: { ToAddresses: string[] }; Content: { Simple: { Subject: {Data: string}; Body: {Text: {Data:string}} } } };
+type Message = { Destination: { ToAddresses: string[] }; Content: { Simple: { Subject: {Data: string}; Body: {Text: {Data:string;Charset:string};Html: {Data:string;Charset:string}} } } };
 type Schedule = { ScheduleExpression: string; State: string; Target: { Arn: string; RoleArn: string; Input: string } };
 
 export async function startAwsFixture(runtimeHost = '127.0.0.1') {
@@ -151,10 +151,14 @@ export async function startAwsFixture(runtimeHost = '127.0.0.1') {
     link(email:string,subject:string) {
       const mail=inbox.findLast(item=>item.Destination.ToAddresses.includes(email)&&item.Content.Simple.Subject.Data===subject);
       assert.ok(mail,`No fixture email delivered to ${email} with subject ${subject}`);
-      const body=mail.Content.Simple.Body.Text.Data;
-      assert.doesNotMatch(body,/PINE_PRIVATE_DRAFT/);
-      const link=body.match(/http[^\s]+/)?.[0];
-      assert.ok(link,'Missing destination in fixture email');
+      const {Text,Html}=mail.Content.Simple.Body;
+      assert.equal(Text.Charset,'UTF-8');
+      assert.equal(Html.Charset,'UTF-8');
+      assert.doesNotMatch(Text.Data+Html.Data,/PINE_PRIVATE_DRAFT/);
+      const action=Html.Data.match(/<a\b[^>]*\bhref="([^"]+)"/);
+      assert.ok(action,'Missing HTML action in fixture email');
+      const link=action[1].replaceAll('&amp;','&');
+      assert.ok(Text.Data.split('\n').some(line=>line.endsWith(': '+link)),'Plain-text action differs from HTML');
       return link;
     },
     async close(){await new Promise<void>(resolve=>server.close(()=>resolve()));},
