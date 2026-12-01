@@ -7,10 +7,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
+import { Pool } from 'pg';
 import { chromium, expect } from '@playwright/test';
 import { seedTemplate, DEMO_COMPANY } from './seed-template';
 import { verifyWorkspaceInteractions } from './verify-workspace-interactions';
 import { verifyFollowUp } from './verify-follow-up';
+import { startAuthFixture, startAwsFixture } from './service-fixtures';
+import { verifyCompanyLaunch } from './verify-company-launch';
 
 const exec = promisify(execFile);
 async function main() {
@@ -25,23 +28,44 @@ async function main() {
   const directory = await mkdtemp(join(tmpdir(), 'reflect-check-'));
   const bundle = join(directory, 'neander_environment');
   const runtimeDatabase = new URL(databaseUrl);
+  assert.ok(['127.0.0.1','localhost','[::1]'].includes(runtimeDatabase.hostname), 'Verification may only create a database on its local disposable PostgreSQL service');
   if (process.platform === 'darwin' && ['127.0.0.1', 'localhost'].includes(runtimeDatabase.hostname)) runtimeDatabase.hostname = 'host.docker.internal';
   const environment = { DATABASE_URL: runtimeDatabase.href, APP_ORIGIN: origin.origin,
     AUTH_TOKEN_KEY: process.env.AUTH_TOKEN_KEY!, HR_SETUP_KEY: process.env.HR_SETUP_KEY!,
     SCHEDULER_SECRET: process.env.SCHEDULER_SECRET!, DEMO_PASSWORD: password };
-  await writeFile(bundle, Object.entries(environment).map(([key, value]) => `${key}=${value}`).join('\n') + '\n', { mode: 0o644 });
+  const administrator = new Pool({connectionString:databaseUrl});
+  const emptyName = 'reflect_empty_' + randomUUID().replaceAll('-','').slice(0,16);
+  const runtimeHost = process.platform === 'darwin' ? 'host.docker.internal' : '127.0.0.1';
   let browser;
+  let started=false;
+  let emptyCreated=false;
+  let auth: Awaited<ReturnType<typeof startAuthFixture>> | undefined;
+  let aws: Awaited<ReturnType<typeof startAwsFixture>> | undefined;
   async function ready() {
     for (let attempt = 0; attempt < 120; attempt++) {
-      try { const response = await fetch(`${origin.origin}/api/health`); const data = await response.json();
-        if (response.ok && Object.values(data.runtime).every(Boolean)) return; } catch {}
+      try {
+        const response = await fetch(`${origin.origin}/api/health`);
+        const data = await response.json();
+        if (response.ok && Object.values(data.runtime).every(Boolean)) return;
+      } catch {}
       await delay(500);
     }
     throw new Error('Production image did not become ready');
   }
-  try {
+  async function stop() {
+    if (!started) return;
+    await exec('docker',['rm','--force',name],{timeout:30000});
+    started=false;
+  }
+  async function launch(bindings: Record<string,string>) {
+    await writeFile(bundle,Object.entries({...environment, ...bindings}).map(([key,value])=>key+'='+value).join('\n')+'\n',{mode:0o644});
     const networking = process.platform === 'linux' ? ['--network', 'host', '--env', `PORT=${origin.port || 80}`] : ['--publish', `127.0.0.1:${origin.port || 80}:8080`];
-    await exec('docker', ['run', '--detach', '--name', name, '--mount', `type=bind,src=${bundle},dst=/run/secrets/neander_environment,readonly`, ...networking, image], { timeout: 60000 });
+    await exec('docker',['run','--detach','--name',name,'--mount',`type=bind,src=${bundle},dst=/run/secrets/neander_environment,readonly`,...networking,image!],{timeout:60000});
+    started=true;
+  }
+  try {
+    auth=await startAuthFixture(runtimeHost);
+    await launch(auth.environment);
     await ready();
     assert.deepEqual(await seedTemplate(), { created: false });
     await exec('pnpm', ['exec', 'playwright', 'install', ...(process.platform === 'linux' ? ['--with-deps'] : []), 'chromium'], { timeout: 180000, maxBuffer: 8 * 1024 * 1024 });
@@ -100,9 +124,32 @@ async function main() {
     await verifyWorkspaceInteractions(browser, origin.origin, password);
     await verifyFollowUp(browser, origin.origin, password, capture);
     console.log('PASS: report filter ordering, 375px directory and navigation, keyboard focus restoration, review validation and persisted draft submission');
+
+    await stop();
+    await administrator.query(`CREATE DATABASE "${emptyName}"`);
+    emptyCreated=true;
+    const emptyDatabase=new URL(databaseUrl);
+    emptyDatabase.pathname='/'+emptyName;
+    await exec(process.execPath,['.neander/migrate.mjs'],{env:{...process.env,DATABASE_URL:emptyDatabase.href},timeout:60000});
+    runtimeDatabase.pathname='/'+emptyName;
+    aws=await startAwsFixture(runtimeHost);
+    await launch({...auth.environment,...aws.environment,DATABASE_URL:runtimeDatabase.href});
+    await ready();
+    await verifyCompanyLaunch(browser,origin.origin,password,process.env.HR_SETUP_KEY!,aws,async()=>{
+      await exec('docker',['restart',name],{timeout:60000});
+      await ready();
+    },capture);
   } finally {
-    await browser?.close();
-    try { await exec('docker', ['rm', '--force', name], { timeout: 30000 }); } finally { await rm(directory, { recursive: true, force: true }); }
+    try {
+      await browser?.close();
+      await stop();
+      if (emptyCreated) await administrator.query(`DROP DATABASE "${emptyName}" WITH (FORCE)`);
+    } finally {
+      await administrator.end();
+      await aws?.close();
+      await auth?.close();
+      await rm(directory,{recursive:true,force:true});
+    }
   }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

@@ -1,5 +1,5 @@
 import { adviceFor } from './advice';
-import { mailConfigured, notConfigured } from './mail-config';
+import { mailConfigured, notConfigured, schedulingConfigured } from './mail-config';
 import { Assignment, Cycle, Feedback, Packet, Person, State, requireThat } from './model';
 export function member(s:State, personId:string) { const p=s.people.find(p=>p.id===personId && p.active); requireThat(p,'SESSION_REVOKED',401); return p; }
 export function hr(p:Person) { requireThat(p.role==='hr_admin','FORBIDDEN',403); }
@@ -34,12 +34,12 @@ export function eligibleOwners(s:State,p:Person,subjectId:string) {
  const subject=s.people.find(x=>x.id===subjectId);
  return s.people.filter(x=>x.active&&(x.id===subjectId||x.id===subject?.managerId||x.id===p.id)).map(({id,name})=>({id,name}));
 }
-type WorkspacePerson = Pick<Person,'id'|'name'> & Partial<Omit<Person,'id'|'name'|'passwordHash'|'authVersion'>>;
-function profile({passwordHash,authVersion,...person}:Person):WorkspacePerson { return person; }
+type WorkspacePerson = Pick<Person,'id'|'name'> & Partial<Omit<Person,'id'|'name'|'passwordHash'|'managedUid'|'authVersion'>> & { canInvite?: boolean };
+function profile({passwordHash,managedUid,authVersion,...person}:Person):WorkspacePerson { return person; }
 export function workspace(s:State,p:Person) {
   const permittedCycles=s.cycles.filter(c=>p.role==='hr_admin'||c.roster.some(r=>r.id===p.id));
   const managed=s.people.filter(person=>person.id!==p.id&&s.cycles.some(c=>historicalManager(s,p,c,person.id)));
-  const people:WorkspacePerson[]=p.role==='hr_admin'?s.people.map(profile):[
+  const people:WorkspacePerson[]=p.role==='hr_admin'?s.people.map(person=>({...profile(person),canInvite:person.active&&!person.passwordHash&&!person.managedUid})):[
     profile(p),...managed.map(({id,name,team,title,managerId,active})=>({id,name,team,title,managerId,active})),
   ];
   const nominations=s.nominations.filter(n=>n.subjectId===p.id||canManage(s,p,cycle(s,n.cycleId),n.subjectId));
@@ -79,5 +79,6 @@ export function workspace(s:State,p:Person) {
     audits:p.role==='hr_admin'?s.audits:[],
     notices:s.notices.filter(n=>n.recipientId===p.id&&n.status!=='stale'&&(!['assignment','reminder'].includes(n.kind)||s.assignments.some(a=>a.id===n.assignmentId&&a.status==='draft'&&s.cycles.some(c=>c.id===a.cycleId&&c.status==='open'&&Date.now()<=Date.parse(c.reviewDue))))).map(({id,kind,href,read,status,diagnostic})=>({id,kind,href,read,status,diagnostic})),
     mailEnabled:mailConfigured(),
+    schedulerConfigured:schedulingConfigured(),
   };
 }

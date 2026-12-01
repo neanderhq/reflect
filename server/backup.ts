@@ -12,7 +12,7 @@ const recoveryCollections = [
 // Password hashes, sessions and invite/reset tokens are never exported.
 export function buildExport(state:State,company:{id:string;name:string}):CompanyExport{
  const data:Record<string,unknown[]>={};
- for(const key of recoveryCollections){const rows=structuredClone(state[key]) as unknown[];data[key]=key==='people'?(rows as {passwordHash?:string}[]).map(({passwordHash:_hash,...person})=>person):rows;}
+ for(const key of recoveryCollections){const rows=structuredClone(state[key]) as unknown[];data[key]=key==='people'?(rows as {passwordHash?:string;managedUid?:string}[]).map(({passwordHash:_hash,managedUid:_uid,...person})=>person):rows;}
  return {format:exportFormat,version:1,exportedAt:new Date().toISOString(),company,counts:Object.fromEntries(Object.entries(data).map(([k,v])=>[k,v.length])),data};
 }
 // Restores into a database that does not contain the company yet. Restored people have no password and must use "Forgot password".
@@ -26,7 +26,7 @@ export async function restoreExport(db:Database,dump:CompanyExport){
   const counts:Record<string,number>={};
   for(const key of recoveryCollections){
    const rows=(dump.data[key]||[]) as {id:string;authVersion?:number}[];
-   for(const row of rows){const data=key==='people'?{...row,passwordHash:'',authVersion:(row.authVersion||0)+1}:row;await tx.insert(schema.tables[key]).values({companyId:dump.company.id,id:row.id,data} as never);}
+   for(const row of rows){const {managedUid:_uid,...rest}=row as typeof row & {managedUid?:string};const data=key==='people'?{...rest,passwordHash:'',authVersion:(row.authVersion||0)+1}:row;await tx.insert(schema.tables[key]).values({companyId:dump.company.id,id:row.id,data} as never);}
    counts[key]=rows.length;
   }
   return counts;
