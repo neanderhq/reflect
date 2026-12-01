@@ -8,7 +8,7 @@ import { unseal } from './session';
 import { mailConfigured, notConfigured } from './mail-config';
 import { appOrigin } from './runtime-config';
 import { renderEmail } from './email-template';
-export interface Mail { to:string; subject:string; text:string; html?:string; idempotencyKey:string }
+export interface Mail { to:string; subject:string; text:string; html:string; idempotencyKey:string }
 export interface MailProvider { enabled:boolean; send:(mail:Mail)=>Promise<void> }
 export class DeliveryError extends Error {
  constructor(public retryable:boolean, known=false) {
@@ -29,7 +29,7 @@ export function configuredMail(send?: SendEmail): MailProvider {
      Destination:{ToAddresses:[mail.to]},
      Content:{Simple:{
        Subject:{Data:mail.subject,Charset:'UTF-8'},
-       Body:{Text:{Data:mail.text,Charset:'UTF-8'},...(mail.html?{Html:{Data:mail.html,Charset:'UTF-8'}}:{})},
+       Body:{Text:{Data:mail.text,Charset:'UTF-8'},Html:{Data:mail.html,Charset:'UTF-8'}},
      }},
    });
    try {
@@ -62,8 +62,12 @@ export async function runOutbox(provider:MailProvider=disabledMail) {
  // Company row lock serializes the final validity check and dispatch against submissions/closure.
  await transaction(tenant.id,async(s,db)=>{stale(s);const n=s.notices.find(n=>n.id===claim.id&&n.claim===claim.claim&&n.status==='claimed');if(!n)return;const p=s.people.find(p=>p.id===n.recipientId&&p.active);if(!p){n.status='stale';return;}let href=n.href;
  if(n.kind==='invite'||n.kind==='reset'){const [token]=await db.select().from(tokens).where(and(eq(tokens.hash,n.key),eq(tokens.companyId,tenant.id),eq(tokens.personId,p.id),eq(tokens.kind,n.kind),gt(tokens.expires,new Date())));if(!token){n.status='stale';delete n.claim;return;}href=`/login?token=${unseal(token.sealed)}&kind=${n.kind}`;}
+ // An attempted row without a format predates the layout change. Uncertain
+ // claims never reach dispatch. Use the chosen format again on a safe retry.
+ const emailFormat = n.emailFormat ?? (n.attempts === 0 ? 2 : 1);
+ if (emailFormat === 2) n.emailFormat = emailFormat;
  n.attempts++;
- try {const m=renderEmail({kind:n.kind,url:`${appOrigin()}${href}`,company:tenant.name});await provider.send({to:p.email,subject:m.subject,text:m.text,html:m.html,idempotencyKey:`${tenant.id}:${n.key}`});n.status='sent';n.diagnostic='accepted by provider';}
+ try {const m=renderEmail({kind:n.kind,url:`${appOrigin()}${href}`,company:tenant.name,format:emailFormat});await provider.send({to:p.email,subject:m.subject,text:m.text,html:m.html,idempotencyKey:`${tenant.id}:${n.key}`});n.status='sent';n.diagnostic='accepted by provider';}
  catch(error){n.status='failed';n.diagnostic=error instanceof DeliveryError?error.message:'DELIVERY_UNCERTAIN';n.nextAttempt=new Date(Date.now()+Math.min(3600000,30000*2**n.attempts)).toISOString();}delete n.claim;processed++;});
  }
  }return{processed};
