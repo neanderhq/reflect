@@ -1,0 +1,262 @@
+import assert from 'node:assert/strict';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { expect, type Browser, type Locator, type Page } from '@playwright/test';
+import { type startAwsFixture } from './service-fixtures';
+
+const company = 'pine-workshop';
+const companyName = 'Pine Workshop';
+const manager = 'Morgan Pine';
+const employee = 'Avery Pines';
+const hrName = 'Hannah Pine';
+const hrEmail = 'hannah@pine.test';
+const managerEmail = 'morgan@pine.test';
+const employeeEmail = 'avery@pine.test';
+const cycle = 'First Pine Workshop review';
+const summary = 'Avery helped the team agree on clearer project handoffs.';
+const privateDraft = 'PINE_PRIVATE_DRAFT: Prepared examples for my first review.';
+const adviceText = 'How can I make the next project handoff clearer?';
+const question = 'Share a concrete example from this review period.';
+const kinds = ['self','manager','upward','peer'];
+
+export async function verifyCompanyLaunch(
+  browser: Browser, origin: string, password: string, setupKey: string,
+  aws: Awaited<ReturnType<typeof startAwsFixture>>, restart: ()=>Promise<void>, capture?: string,
+) {
+  const rawVideo = process.env.REFLECT_WALKTHROUGH_RAW;
+  if (capture) await mkdir(join(capture,'company-launch'),{recursive:true});
+  if (rawVideo) await mkdir(rawVideo,{recursive:true});
+  const viewport={width:375,height:812};
+  const mobile={viewport, timezoneId:'UTC', reducedMotion:'reduce' as const, ...(rawVideo?{recordVideo:{dir:rawVideo,size:viewport}}:{})};
+  const hr=await browser.newPage(mobile);
+  const recipient=await browser.newPage(mobile);
+  const colleague=await browser.newPage(mobile);
+  const desktop=await browser.newPage({viewport:{width:1440,height:1000},timezoneId:'UTC',reducedMotion:'reduce'});
+  for (const page of [hr,recipient,colleague,desktop]) page.setDefaultTimeout(15000);
+
+  const shot=async(page:Page,name:string)=>{
+    if(capture) await page.screenshot({path:join(capture,'company-launch',name+'.png')});
+  };
+  const phone=async(page:Page)=>{
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),375);
+  };
+  const press=async(locator:Locator)=>locator.press('Enter');
+  const view=async(page:Page,menu:string|RegExp,heading:string)=>{
+    await press(page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:menu,exact:typeof menu==='string'}));
+    await expect(page.getByRole('heading',{name:heading,exact:true})).toBeVisible();
+  };
+  const login=async(page:Page,email:string)=>{
+    await page.goto(origin);
+    await page.getByLabel('Workspace ID',{exact:true}).fill(company);
+    await page.getByLabel('Email',{exact:true}).fill(email);
+    await page.getByLabel('Password',{exact:true}).fill(password);
+    await press(page.getByRole('button',{name:'Sign in',exact:true}));
+    await expect(page.getByRole('heading',{name:'Overview',exact:true})).toBeVisible();
+  };
+  const snapshot=async(page:Page)=>{
+    const result=await page.request.get(origin+'/api/workspace');
+    assert.equal(result.status(),200,await result.text());
+    return result.json();
+  };
+  try {
+    await desktop.goto(origin);
+    await expect(desktop.getByRole('heading',{name:'Sign in'})).toBeVisible();
+    await expect(desktop.locator('[data-slot="card"] input').first()).toBeVisible();
+    await shot(desktop,'desktop-normal-entry');
+
+    await hr.goto(origin);
+    await press(hr.getByRole('button',{name:'Set up a new workspace'}));
+    const heading=hr.getByRole('heading',{name:'Set up a workspace'});
+    await expect(heading).toBeFocused();
+    await hr.keyboard.press('Tab');
+    await expect(hr.getByLabel('Workspace ID')).toBeFocused();
+    await phone(hr);
+    await shot(hr,'phone-setup');
+    for (const [field,value] of [['Workspace ID',company],['Email',hrEmail],['Company name',companyName],['Your name',hrName],['Workspace setup key','wrong-fixture-key'],['Password',password]]) {
+      await hr.getByLabel(field,{exact:true}).fill(value);
+    }
+    await press(hr.getByRole('button',{name:'Set up a workspace',exact:true}));
+    await expect(hr.getByRole('main').getByRole('alert')).toContainText('Check the workspace setup key');
+    await hr.getByLabel('Workspace setup key').fill(setupKey);
+    await press(hr.getByRole('button',{name:'Set up a workspace',exact:true}));
+    await expect(hr.getByText('Start your first review cycle',{exact:true})).toBeVisible();
+    const before=await snapshot(hr);
+    assert.equal(before.me.role,'hr_admin');
+    assert.equal(before.me.email,hrEmail);
+    assert.equal(before.people.length,1);
+    assert.equal(before.cycles.length+before.templates.length+before.assignments.length+before.packets.length,0);
+
+    await press(hr.getByRole('button',{name:'Open people'}));
+    const add=hr.getByRole('button',{name:'Add person',exact:true});
+    async function addPerson(name:string,email:string,role:string,managerName?:string) {
+      await press(add);
+      const dialog=hr.getByRole('dialog',{name:'Add a person'});
+      await expect(dialog.getByLabel('Full name')).toBeFocused();
+      await hr.keyboard.press('Tab');
+      await expect(dialog.getByLabel('Work email')).toBeFocused();
+      await dialog.getByLabel('Full name').fill(name);
+      await dialog.getByLabel('Work email').fill(email);
+      await dialog.getByLabel('Role',{exact:true}).selectOption(role);
+      if (managerName) await dialog.getByLabel('Manager',{exact:true}).selectOption({label:managerName});
+      if(role==='employee') await shot(hr,'phone-add-employee');
+      await press(dialog.getByRole('button',{name:'Add person',exact:true}));
+      await expect(dialog).toBeHidden();
+      await expect(add).toBeFocused();
+    }
+    await addPerson(manager,managerEmail,'manager');
+    await addPerson(employee,employeeEmail,'employee',manager);
+    const existing=await snapshot(hr);
+    const record=existing.people.find((p:{email:string})=>p.email===employeeEmail);
+    const managerRecord=existing.people.find((p:{email:string})=>p.email===managerEmail);
+    assert.equal(record.managerId,managerRecord.id);
+    assert.ok(!JSON.stringify(existing).includes('managedUid'));
+    const error=await hr.request.post(origin+'/api/workspace',{headers:{origin,'X-Lattice-Request':'1'},data:{
+      command:'person.create',name:'Duplicate',email:employeeEmail,role:'employee',team:'',title:'',
+    }});
+    assert.equal(error.status(),409);
+    for (const name of [manager,employee]) {
+      await press(hr.getByRole('button',{name:'Invite '+name}));
+      await expect(hr.getByRole('dialog',{name:'Invitation queued'})).toContainText('Only the addressed recipient');
+      await hr.keyboard.press('Escape');
+    }
+    await aws.tick(origin);
+    const employeeInvite=aws.link(employeeEmail,'Your Reflect invitation');
+    const managerInvite=aws.link(managerEmail,'Your Reflect invitation');
+    assert.notEqual(employeeInvite,managerInvite);
+    const accepted=aws.inbox.filter(mail=>mail.Content.Simple.Subject.Data==='Your Reflect invitation').length;
+    await aws.tick(origin);
+    assert.equal(aws.inbox.filter(mail=>mail.Content.Simple.Subject.Data==='Your Reflect invitation').length,accepted);
+
+    await view(hr,'Cycles','Review cycles');
+    for(const type of kinds){
+      await press(hr.getByRole('button',{name:'New template'}));
+      const template=hr.getByRole('dialog',{name:'Create a template'});
+      await template.getByLabel('Template name').fill('Pine '+type);
+      await template.getByLabel('Review type').selectOption(type);
+      await template.getByLabel('Question 1 text').fill(question);
+      await press(template.getByRole('button',{name:'Save template version'}));
+      await expect(template).toBeHidden();
+    }
+    await press(hr.getByRole('button',{name:'Create cycle',exact:true}));
+    const cycleForm=hr.getByRole('dialog',{name:'Create a review cycle'});
+    await cycleForm.getByLabel('Cycle name').fill(cycle);
+    const setDates=async(form:Locator,minutes:number[])=>{
+      for (const [index,name] of ['Start date','Nomination deadline','Review deadline','Release date'].entries())
+        await form.getByLabel(name,{exact:true}).fill(new Date(Date.now()+minutes[index]*60000).toISOString().slice(0,16));
+    };
+    await setDates(cycleForm,[-10,30,60,120]);
+    for (const name of [manager,employee]) await cycleForm.getByRole('checkbox',{name,exact:true}).check();
+    for (const type of kinds) await cycleForm.getByRole('checkbox',{name:`Pine ${type} · ${type} · v1`}).check();
+    await press(cycleForm.getByRole('button',{name:'Create cycle',exact:true}));
+    await expect(cycleForm).toBeHidden();
+    await expect(hr.locator('[data-slot=card-title]').getByText(cycle,{exact:true})).toBeVisible();
+
+    async function accept(page:Page,link:string,email:string,role:string) {
+      await page.goto(link);
+      await expect(page.getByRole('heading',{name:'Set a password'})).toBeFocused();
+      await phone(page);
+      if(role==='employee') await shot(page,'phone-invitation-entry');
+      await page.keyboard.press('Tab');
+      await expect(page.getByLabel('Password')).toBeFocused();
+      await page.getByLabel('Password').fill(password);
+      await press(page.getByRole('button',{name:'Set a password',exact:true}));
+      await expect(page.getByRole('heading',{name:'Overview',exact:true})).toBeVisible();
+      assert.equal((await snapshot(page)).me.role,role);
+      assert.equal((await snapshot(page)).me.email,email);
+    }
+    await accept(colleague,managerInvite,managerEmail,'manager');
+    await accept(recipient,employeeInvite,employeeEmail,'employee');
+    await desktop.goto(employeeInvite);
+    await desktop.getByLabel('Password').fill(password);
+    await press(desktop.getByRole('button',{name:'Set a password',exact:true}));
+    await expect(desktop.getByRole('main').getByRole('alert')).toContainText('expired or was already used');
+
+    await view(recipient,/My Reviews/,'Reviews');
+    const self=recipient.getByRole('button',{name:/Your self reflection.*First Pine Workshop review/});
+    await press(self);
+    const selfForm=recipient.getByRole('dialog',{name:'Your self reflection'});
+    await expect(selfForm.getByRole('textbox')).toBeFocused();
+    await selfForm.getByRole('textbox').fill(privateDraft);
+    await press(selfForm.getByRole('button',{name:'Save draft'}));
+    await expect(selfForm).toBeHidden();
+    assert.ok(!JSON.stringify(await snapshot(colleague)).includes(privateDraft));
+    assert.ok(!JSON.stringify(await snapshot(hr)).includes(privateDraft));
+    await recipient.reload();
+    await press(self);
+    await expect(selfForm.getByRole('textbox')).toHaveValue(privateDraft);
+    await shot(recipient,'phone-persisted-first-draft');
+    await selfForm.getByRole('textbox').fill('I clarified ownership at the project handoff.');
+    await press(selfForm.getByRole('button',{name:'Submit review'}));
+    await expect(selfForm).toBeHidden();
+
+    await view(colleague,/My Reviews/,'Reviews');
+    await press(colleague.getByRole('button',{name:/Avery Pines.*manager/}));
+    const managerForm=colleague.getByRole('dialog',{name:/manager review/});
+    await managerForm.getByRole('textbox').fill('Avery made the first handoff clear and easy to repeat.');
+    await press(managerForm.getByRole('button',{name:'Submit review'}));
+    await expect(managerForm).toBeHidden();
+    await colleague.reload();
+    await expect(colleague.getByRole('button',{name:/Avery Pines.*manager/})).toContainText('submitted');
+
+    await view(colleague,'Cycles','Review cycles');
+    await press(colleague.getByRole('button',{name:`Write summary — ${employee}, ${cycle}`}));
+    const summaryEditor=colleague.getByRole('dialog',{name:`Summary · ${employee}`});
+    await summaryEditor.getByLabel('Manager summary').fill(summary);
+    await press(summaryEditor.getByRole('button',{name:'Save summary'}));
+    await expect(summaryEditor).toBeHidden();
+    assert.ok(!JSON.stringify(await snapshot(recipient)).includes(summary));
+
+    // Advance the fictional release phase through the ordinary HR settings.
+    await press(hr.getByRole('button',{name:`Settings — ${cycle}`}));
+    const settings=hr.getByRole('dialog',{name:'Cycle settings'});
+    await setDates(settings,[-90,-60,-40,-20]);
+    await press(settings.getByRole('button',{name:'Save cycle settings'}));
+    await expect(settings).toBeHidden();
+    await press(hr.getByRole('button',{name:`Release v1 — ${employee}, ${cycle}`}));
+    const release=hr.getByRole('dialog',{name:'Release results'});
+    await press(release.getByRole('button',{name:'Release packet'}));
+    await expect(release).toBeHidden();
+    await aws.tick(origin);
+    const resultLink=aws.link(employeeEmail,'Your review results are available');
+    await recipient.goto(resultLink);
+    await expect(recipient.getByText(summary)).toBeVisible();
+    await press(recipient.getByRole('button',{name:'Acknowledge this version'}));
+    await expect(recipient.getByText('Acknowledged',{exact:true})).toBeVisible();
+    await phone(recipient);
+    await shot(recipient,'phone-first-result');
+
+    await view(recipient,'Advice','Private advice');
+    await press(recipient.getByRole('button',{name:'New request'}));
+    const advice=recipient.getByRole('dialog',{name:'Ask for private advice'});
+    await advice.getByRole('textbox',{name:/workspace email/}).fill(managerEmail);
+    await advice.getByRole('textbox',{name:/what would you like advice/i}).fill(adviceText);
+    await press(advice.getByRole('button',{name:'Send request'}));
+    await expect(advice).toBeHidden();
+    assert.ok(!JSON.stringify(await snapshot(hr)).includes(adviceText));
+    assert.ok((await snapshot(colleague)).advice.some((request:{question:string})=>request.question===adviceText));
+
+    await view(hr,'People','People');
+    await press(hr.getByRole('button',{name:`Edit ${employee}`}));
+    const edit=hr.getByRole('dialog',{name:`Edit ${employee}`});
+    await edit.getByLabel('Manager',{exact:true}).selectOption({label:'No manager'});
+    await press(edit.getByRole('button',{name:'Save person'}));
+    await expect(edit).toBeHidden();
+    assert.ok(!(await snapshot(colleague)).packets.some((packet:{subjectId:string})=>packet.subjectId===record.id));
+    await restart();
+    await login(recipient,employeeEmail);
+    await recipient.goto(resultLink);
+    await expect(recipient.getByText(summary)).toBeVisible();
+    await expect(recipient.getByText('Acknowledged',{exact:true})).toBeVisible();
+    await shot(recipient,'phone-result-after-restart');
+    await expect.poll(()=>aws.writes).toBe(1);
+    console.log('PASS: empty company setup, Firebase tenant, managed invite and release inbox, first reviews, protected advice and persisted result after restart.');
+  } finally {
+    await Promise.all([hr,recipient,colleague,desktop].map(page=>page.close()));
+    if(rawVideo) {
+      for (const [name,page] of [['hr',hr],['manager',colleague],['employee',recipient]] as const) {
+        const video=page.video();
+        if(video) await video.saveAs(join(rawVideo,name+'.webm'));
+      }
+    }
+  }
+}
