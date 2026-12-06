@@ -15,7 +15,9 @@ import { operation } from '../server/service';
 import { login, setup, invite, recover, redeem, logout } from '../server/auth';
 import { actorFromToken, digest, newSession } from '../server/session';
 import { configuredMail, disabledMail, runOutbox, DeliveryError, type Mail, type MailProvider } from '../server/notifications';
-import { startScheduler } from '../server/scheduler';
+import { renderEmail } from '../server/email-template';
+import { outboxProof } from '../server/scheduler';
+import { useIdentityFixture } from './support/identity';
 import { GET as getWorkspace, POST as postWorkspace } from '../app/api/workspace/route';
 import { GET as getExport } from '../app/api/export/route';
 import { GET as getTemplate } from '../app/api/people/template/route';
@@ -31,13 +33,14 @@ export async function pdfText(bytes:Uint8Array) {
  }}return text;
 }
 async function main(){
+ const nativeAccounts=useIdentityFixture();
  // This suite owns embedded fixtures; do not inherit the release verifier's PostgreSQL connection.
  delete process.env.DATABASE_URL;
  await mkdir('.test-data',{recursive:true});const folder=await mkdtemp(join(process.cwd(),'.test-data/workflows-'));
  let client=new PGlite(join(folder,'source'));let db=drizzle(client,{schema});setTestDb(db as unknown as Database);
  const fetchBefore=globalThis.fetch;globalThis.fetch=async()=>{throw new Error('External network forbidden in workflow tests');};
  const dateNow=Date.now;let clock=dateNow();Date.now=()=>clock;
- process.env.APP_ENV='synthetic';process.env.APP_ORIGIN='http://127.0.0.1:3000';process.env.AUTH_TOKEN_KEY='synthetic-token-key-for-tests-32-chars';process.env.HR_SETUP_KEY='synthetic-setup-key-for-tests-32-chars';process.env.SCHEDULER_SECRET='synthetic-scheduler-for-tests-32-chars';delete process.env.EMAIL_API_KEY;delete process.env.EMAIL_FROM;delete process.env.EMAIL_PROVIDER;
+ process.env.APP_ENV='synthetic';process.env.APP_ORIGIN='http://127.0.0.1:3000';process.env.AUTH_TOKEN_KEY='synthetic-token-key-for-tests-32-chars';process.env.HR_SETUP_KEY='synthetic-setup-key-for-tests-32-chars';process.env.SCHEDULER_SECRET='synthetic-scheduler-for-tests-32-chars';delete process.env.NEANDER_EMAIL_FROM;delete process.env.AWS_SES_CONFIGURATION_SET;
  const password='Synthetic-test-password!';const company='workflow-company',other='workflow-isolation';
  const at=(offset:number)=>new Date(clock+offset*86400000).toISOString();
  const command=<T=unknown>(actor:Actor,name:string,input:Record<string,unknown>={})=>operation(actor,name,input) as Promise<T>;
@@ -59,7 +62,14 @@ async function main(){
  const people=(await state()).people;const person=(email:string)=>people.find(p=>p.email===email+'@workflow.test')!;
  const actors:Record<string,Actor>={hr},cookies:Record<string,string>={hr:hrCookie};
  for(const who of ['manager','alex','blair','casey','drew']){
- const p=person(who),invitation=await invite(hr,{personId:p.id});assert.ok(invitation.syntheticLink);
+ const p=person(who);
+ if (who==='drew') {
+   const expired=await invite(hr,{personId:p.id});
+   const expiredToken=new URL(expired.syntheticLink!,'http://local').searchParams.get('token')!;
+   await db.update(schema.tokens).set({expires:new Date(0)}).where(eq(schema.tokens.hash,digest(expiredToken)));
+   await fail(()=>redeem({token:expiredToken,kind:'invite',password}),'TOKEN_INVALID_OR_EXPIRED');
+ }
+ const invitation=await invite(hr,{personId:p.id});assert.ok(invitation.syntheticLink);
  const token=new URL(invitation.syntheticLink!,'http://local').searchParams.get('token')!;
  const stored=(await db.select().from(schema.tokens).where(eq(schema.tokens.hash,digest(token))))[0];assert.ok(stored);assert.ok(!stored.sealed.includes(token));
  cookies[who]=await redeem({token,kind:'invite',password});actors[who]=await actorFromToken(cookies[who]);
@@ -79,8 +89,11 @@ async function main(){
  assert.equal((await getWorkspace(req('/api/workspace',cookies.manager))).status,200);assert.equal((await getWorkspace(req('/api/workspace',cookies.alex))).status,200);
  assert.deepEqual(await recover({company,email:'absent@workflow.test'}),{ok:true});
  const expiredSession=await newSession(db as unknown as Database,{companyId:company,personId:hr.personId},0);await db.update(schema.sessions).set({expires:new Date(0)}).where(eq(schema.sessions.hash,digest(expiredSession)));assert.equal((await getWorkspace(req('/api/workspace',expiredSession))).status,401);
- const expired=await invite(hr,{personId:person('drew').id});const expiredToken=new URL(expired.syntheticLink!,'http://local').searchParams.get('token')!;
- await db.update(schema.tokens).set({expires:new Date(0)}).where(eq(schema.tokens.hash,digest(expiredToken)));await fail(()=>redeem({token:expiredToken,kind:'invite',password}),'TOKEN_INVALID_OR_EXPIRED');
+ await fail(()=>invite(hr,{personId:person('drew').id}),'ALREADY_ACTIVATED');
+ const m=nativeAccounts.get(person('manager').email)!;
+ m.disabled=true;
+ assert.equal((await getWorkspace(req('/api/workspace',cookies.manager))).status,401);
+ m.disabled=false;
  const templateResponse=await getTemplate(req('/api/people/template',hrCookie));assert.equal(templateResponse.status,200);assert.equal((await templateResponse.text()).trim(),csv.split('\n')[0]);assert.equal((await getTemplate(req('/api/people/template',cookies.alex))).status,403);
  console.log('PASS 1: setup, server-derived role login, CSRF, encrypted one-use invite/reset, expiry, session revocation, import/duplicate/conflict and CSV template');
 
@@ -176,36 +189,52 @@ async function main(){
  clock=dateNow();const currentPeople=(await state()).people.filter(x=>x.active);const reminderCycle=await command<Cycle>(hr,'cycle',{name:'Reminder cycle',start:at(-1),nominationDue:at(1),reviewDue:at(2),releaseDate:at(3),participantIds:currentPeople.map(p=>p.id),templateIds:templates.map(t=>t.id)});
  await runOutbox(disabledMail);assert.ok((await state()).notices.some(n=>n.status==='disabled'&&n.diagnostic==='not delivered / provider not configured'));assert.ok(!(await state()).notices.some(n=>n.status==='sent'));
  assert.equal((await snapshot(hrCookie)).mailEnabled,false);assert.ok((await snapshot(hrCookie)).outbox.length>0);assert.equal((await snapshot(cookies.manager)).outbox.length,0);
- process.env.EMAIL_PROVIDER='brevo';process.env.EMAIL_API_KEY='synthetic-mock-key';process.env.EMAIL_FROM='verified@sender.test';
- let calls=0;const mock=async(url:Parameters<typeof fetch>[0],init?:RequestInit)=>{assert.equal(url,'https://api.brevo.com/v3/smtp/email');assert.equal((init!.headers as Record<string,string>)['api-key'],'synthetic-mock-key');const payload=JSON.parse(init!.body as string);assert.equal(payload.sender.email,'verified@sender.test');assert.ok(payload.to[0].email);assert.ok(payload.headers.idempotencyKey);assert.ok(payload.headers.idempotencyKey.length<=32,'Brevo rejects idempotency keys longer than 36 characters');assert.ok(!payload.textContent.includes('AUTHOR_ONLY_DRAFT'));calls++;return Response.json({messageId:'synthetic-message-id'},{status:201});};
- await configuredMail(mock as typeof fetch).send({to:'mock@receiver.test',subject:'Test',text:'Synthetic only',idempotencyKey:'stable-key'});assert.equal(calls,1);
- process.env.EMAIL_PROVIDER='resend';process.env.EMAIL_API_KEY='re_synthetic_mock';process.env.EMAIL_FROM='no-reply@apps.neander.ai';
- let rcalls=0;const rmock=async(url:Parameters<typeof fetch>[0],init?:RequestInit)=>{assert.equal(url,'https://api.resend.com/emails');const h=init!.headers as Record<string,string>;assert.equal(h['Authorization'],'Bearer re_synthetic_mock');assert.match(h['Idempotency-Key'],/^[0-9a-f]{64}$/);const payload=JSON.parse(init!.body as string);assert.equal(payload.from,'Reflect <no-reply@apps.neander.ai>');assert.deepEqual(payload.to,['mock@receiver.test']);assert.equal(payload.subject,'Test');assert.equal(payload.text,'Synthetic only');rcalls++;return Response.json({id:'synthetic-resend-id'},{status:200});};
- await configuredMail(rmock as typeof fetch).send({to:'mock@receiver.test',subject:'Test',text:'Synthetic only',idempotencyKey:'stable-key'});assert.equal(rcalls,1);
- await assert.rejects(()=>configuredMail((async()=>Response.json({name:'validation_error'},{status:422})) as typeof fetch).send({to:'mock@test.test',subject:'Test',text:'Test',idempotencyKey:'r-rejected'}),(e:unknown)=>e instanceof DeliveryError&&e.retryable);
- await assert.rejects(()=>configuredMail((async()=>Response.json({name:'application_error'},{status:500})) as typeof fetch).send({to:'mock@test.test',subject:'Test',text:'Test',idempotencyKey:'r-500'}),(e:unknown)=>e instanceof DeliveryError&&e.retryable);
- await assert.rejects(()=>configuredMail((async()=>{throw new Error('socket reset');}) as typeof fetch).send({to:'mock@test.test',subject:'Test',text:'Test',idempotencyKey:'r-net'}),(e:unknown)=>e instanceof DeliveryError&&!e.retryable);
- await assert.rejects(()=>configuredMail((async()=>Response.json({},{status:200})) as typeof fetch).send({to:'mock@test.test',subject:'Test',text:'Test',idempotencyKey:'r-noid'}),(e:unknown)=>e instanceof DeliveryError&&!e.retryable);
- process.env.EMAIL_PROVIDER='brevo';process.env.EMAIL_API_KEY='synthetic-mock-key';process.env.EMAIL_FROM='verified@sender.test';
+ process.env.AWS_REGION='us-east-1';process.env.NEANDER_EMAIL_FROM='reflect@sender.test';process.env.AWS_SES_CONFIGURATION_SET='reflect-native';
+ const sample={to:'recipient@receiver.test',...renderEmail({kind:'invite',url:'https://reflect.example.test/login?token=fictional&kind=invite',company:'Pine Workshop'}),idempotencyKey:'stable-key'};
+ await configuredMail(async command=>{
+   assert.equal(command.input.FromEmailAddress,'reflect@sender.test');
+   assert.equal(command.input.ConfigurationSetName,'reflect-native');
+   assert.deepEqual(command.input.Destination?.ToAddresses,[sample.to]);
+   assert.equal(command.input.Content?.Simple?.Body?.Text?.Data,sample.text);
+   assert.equal(command.input.Content?.Simple?.Body?.Html?.Data,sample.html);
+   return {MessageId:'fixture-message'};
+ }).send(sample);
+ const errorStatus=(status:number)=>async()=>{throw Object.assign(new Error('SES fixture response'),{$metadata:{httpStatusCode:status}});};
+ for (const [http,diagnostic] of [[429,'DELIVERY_REJECTED'],[403,'DELIVERY_DENIED'],[500,'DELIVERY_UNCERTAIN']] as const) {
+   await assert.rejects(configuredMail(errorStatus(http)).send(sample),new RegExp(diagnostic));
+ }
+ await assert.rejects(configuredMail(async()=>({})).send(sample),/DELIVERY_UNCERTAIN/);
  const sent:Mail[]=[];const good:MailProvider={enabled:true,send:async mail=>{sent.push(mail);}};
- await assert.rejects(()=>configuredMail((async()=>Response.json({error:'rate limit'},{status:429})) as typeof fetch).send({to:'mock@test.test',subject:'Test',text:'Test',idempotencyKey:'rejected'}),(e:unknown)=>e instanceof DeliveryError&&e.retryable);await assert.rejects(()=>configuredMail((async()=>{throw new Error('network unknown');}) as typeof fetch).send({to:'mock@test.test',subject:'Test',text:'Test',idempotencyKey:'uncertain'}),(e:unknown)=>e instanceof DeliveryError&&!e.retryable);
  const beforeDispatch=(await state()).assignments.find(a=>a.cycleId===reminderCycle.id&&a.authorId===hr.personId&&a.type==='self')!;await command(hr,'review.submit',{id:beforeDispatch.id,revision:0,answers:{[beforeDispatch.questions[0].id]:'Submitted before dispatch'}});assert.ok((await state()).notices.filter(n=>n.assignmentId===beforeDispatch.id).length>=2);assert.ok((await state()).notices.filter(n=>n.assignmentId===beforeDispatch.id).every(n=>n.status==='stale'));assert.ok(!(await snapshot(hrCookie)).notices.some((n:any)=>n.href.includes(beforeDispatch.id)));
+ const priorAttempt=await transaction(company,s=>{
+   const notice=s.notices.find(n=>n.kind==='reminder'&&n.status==='disabled')!;
+   assert.ok(notice);
+   Object.assign(notice,{attempts:1,status:'failed',diagnostic:'DELIVERY_REJECTED',nextAttempt:at(30)});
+   delete notice.emailFormat;
+   return structuredClone(notice);
+ });
  const rejection:MailProvider={enabled:true,send:async()=>{throw new DeliveryError(true);}};
- await runOutbox(rejection);const failed=(await state()).notices.find(n=>n.status==='failed'&&n.diagnostic==='DELIVERY_REJECTED')!;assert.ok(failed);await command(hr,'outbox.retry',{id:failed.id});
+ await runOutbox(rejection);const failed=(await state()).notices.find(n=>n.status==='failed'&&n.diagnostic==='DELIVERY_REJECTED'&&n.emailFormat===2)!;assert.ok(failed);await command(hr,'outbox.retry',{id:failed.id});
+ await command(hr,'outbox.retry',{id:priorAttempt.id});
  await Promise.all([runOutbox(good),runOutbox(good)]);assert.equal(new Set(sent.map(m=>m.idempotencyKey)).size,sent.length);
+ const legacy=sent.find(m=>m.idempotencyKey===company+':'+priorAttempt.key)!;
+ assert.deepEqual(legacy,{to:(await state()).people.find(p=>p.id===priorAttempt.recipientId)!.email,
+   ...renderEmail({kind:priorAttempt.kind,url:process.env.APP_ORIGIN+priorAttempt.href,company:'Workflow company',format:1}),
+   idempotencyKey:company+':'+priorAttempt.key});
+ assert.match(sent.find(m=>m.idempotencyKey===company+':'+failed.key)!.html,/data-email-preheader/);
  const sentCount=sent.length;await runOutbox(good);assert.equal(sent.length,sentCount);
  let rState=await state();assert.ok(!sent.some(n=>n.idempotencyKey.includes(beforeDispatch.id)));
  // Persist a claimed notice to simulate a process crash, and prove it is not automatically resent.
  await transaction(company,s=>{s.notices.push({id:'crashed-delivery',recipientId:hr.personId,kind:'release',key:'crashed-key',href:'/',status:'claimed',claim:'old',claimedAt:new Date(clock-180000).toISOString(),attempts:1,nextAttempt:at(-1),read:false});});
  await runOutbox(good);assert.equal((await state()).notices.find(n=>n.id==='crashed-delivery')!.diagnostic,'DELIVERY_UNCERTAIN');await fail(async()=>command(hr,'outbox.retry',{id:'crashed-delivery'}),'RETRY_NOT_SAFE');
- const logs:string[]=[];await transaction(company,s=>{s.notices.push({id:'timer-delivery',recipientId:hr.personId,kind:'release',key:'timer-key',href:'/',status:'pending',attempts:0,nextAttempt:at(-1),read:false});});
- const scheduler=startScheduler({intervalMs:30,provider:good,log:event=>logs.push(event)});
- await new Promise<void>((resolve,reject)=>{const started=dateNow();const timer=setInterval(()=>{if(logs.filter(x=>x.includes('processed=')).length>=2){clearInterval(timer);resolve();}else if(dateNow()-started>5000){clearInterval(timer);reject(new Error('SCHEDULER_TRIGGER_TIMEOUT'));}},20);});scheduler.stop();assert.ok(sent.some(x=>x.idempotencyKey.endsWith(':timer-key')));console.log(`PASS 7: real interval trigger emitted ${logs.length} ticks and dispatched timer-key through injected provider`);
  assert.equal((await jobs(req('/api/jobs',undefined,{}))).status,403);
- const authorized=new NextRequest('http://127.0.0.1:3000/api/jobs',{method:'POST',headers:{authorization:`Bearer ${process.env.SCHEDULER_SECRET}`}});delete process.env.EMAIL_API_KEY;assert.equal((await jobs(authorized)).status,200);process.env.CRON_SECRET='synthetic-cron-secret-for-tests-32-characters';assert.equal((await jobs(new NextRequest('http://127.0.0.1:3000/api/jobs',{method:'POST',headers:{authorization:`Bearer ${process.env.CRON_SECRET}`}}))).status,200);assert.equal((await jobs(new NextRequest('http://127.0.0.1:3000/api/jobs',{method:'POST',headers:{authorization:'Bearer wrong-cron-secret-for-tests-32-characters'}}))).status,403);process.env.CRON_SECRET='short';assert.equal((await jobs(new NextRequest('http://127.0.0.1:3000/api/jobs',{method:'POST',headers:{authorization:'Bearer short'}}))).status,403);delete process.env.CRON_SECRET;
+ const job=(proof:string)=>new NextRequest('http://127.0.0.1:3000/api/jobs',{method:'POST',headers:{authorization:`Bearer ${proof}`}});
+ assert.equal((await jobs(job(process.env.SCHEDULER_SECRET!))).status,403);
+ delete process.env.NEANDER_EMAIL_FROM;
+ assert.equal((await jobs(job(outboxProof()!))).status,200);
  const closedBeforeDispatch=await command<Cycle>(hr,'cycle',{name:'Close before dispatch',start:at(-1),nominationDue:at(1),reviewDue:at(2),releaseDate:at(3),participantIds:currentPeople.map(p=>p.id),templateIds:templates.map(t=>t.id)});await runOutbox(disabledMail);await command(hr,'cycle.status',{id:closedBeforeDispatch.id,revision:0,status:'closed',reason:'Test lifecycle transition'});const beforeClosedSend=sent.length;await runOutbox(good);assert.equal(sent.length,beforeClosedSend);assert.ok((await state()).notices.filter(n=>n.cycleId===closedBeforeDispatch.id).every(n=>n.status==='stale'));
  rState=await state();const rc=rState.cycles.find(c=>c.id===reminderCycle.id)!;await command(hr,'cycle.status',{id:rc.id,revision:rc.revision,status:'closed',reason:'Test lifecycle transition'});await runOutbox(good);assert.ok((await state()).notices.filter(n=>n.cycleId===rc.id).every(n=>n.status==='sent'||n.status==='stale'));
- console.log('PASS 7: Brevo and Resend payload/headers, missing-provider diagnostics, retry/backoff, parallel dedupe, stale submission/closure and protected job endpoint; no external sends');
+ console.log('PASS 7: native SES command and conservative failures, missing-provider diagnostics, retry/backoff, parallel dedupe, stale submission/closure and protected job endpoint; no external sends');
 
  const before=await state();const backup=await client.dumpDataDir('gzip');await writeFile(join(folder,'backup.tar.gz'),Buffer.from(await backup.arrayBuffer()));await client.close();
  client=new PGlite(join(folder,'source'));db=drizzle(client,{schema});setTestDb(db as unknown as Database);assert.deepEqual(await state(),before);

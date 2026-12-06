@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useId, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -41,6 +41,7 @@ const formErrors: Record<string, string> = {
   PHASE_DEADLINE_PASSED: 'This phase has ended. HR can extend its deadline while the cycle is open.',
   INVALID_MIN_GROUP: 'Choose a minimum group size from 3 to 100.',
   INVALID_OWNER: 'Choose an owner permitted for this employee.',
+  INVALID_DATE: 'Enter a valid due date.',
 };
 function ErrorMessage({ text }: { text: string }) {
   return text ? <p role="alert">{formErrors[text] || (text.charAt(0) + text.slice(1).toLowerCase()).replaceAll('_', ' ') + '.'}</p> : null;
@@ -53,25 +54,64 @@ export function ReviewEditor({ assignment, locked, save }: {
 }) {
   const state = useSave();
   const [answers, setAnswers] = useState(assignment.answers);
-  return <form className="form-stack" method="post" onSubmit={event => {
+  const [invalidQuestions, setInvalidQuestions] = useState<string[]>([]);
+  const errorPrefix = useId();
+
+  function updateAnswer(id: string, value: string | number) {
+    setAnswers(current => ({ ...current, [id]: value }));
+    if (String(value).trim()) {
+      setInvalidQuestions(current => current.filter(questionId => questionId !== id));
+    }
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (locked || state.pending) return;
+    const missing = assignment.questions.filter(question =>
+      question.required && !String(answers[question.id] ?? '').trim(),
+    );
+    setInvalidQuestions(missing.map(question => question.id));
+    if (missing.length) {
+      const field = event.currentTarget.elements.namedItem(missing[0].id);
+      if (field instanceof HTMLElement) field.focus();
+      return;
+    }
     void state.run(() => save(answers, true));
-  }}>
+  }
+
+  return <form className="form-stack" method="post" onSubmit={submit}>
     {locked&&<p role="status">Editing is locked. Reviews must be within the cycle dates and open for submission. HR can reopen a submitted review.</p>}
-    {assignment.questions.map(question => <div className="form-field" key={question.id}>
-      <Label htmlFor={question.id}>{question.text} {question.required && '(required)'}</Label>
-      {question.kind === 'written'
-        ? <Textarea id={question.id} value={answers[question.id] ?? ''} rows={4} disabled={locked}
-          onChange={event => setAnswers({ ...answers, [question.id]: event.target.value })}/>
-        : <select id={question.id} className="native-select" disabled={locked} value={answers[question.id] ?? ''}
-          onChange={event => setAnswers({ ...answers, [question.id]: event.target.value ? Number(event.target.value) : '' })}>
+    {assignment.questions.map(question => {
+      const invalid = invalidQuestions.includes(question.id);
+      const errorId = `${errorPrefix}-${question.id}`;
+      const field = {
+        id: question.id,
+        disabled: locked,
+        value: answers[question.id] ?? '',
+        'aria-required': question.required || undefined,
+        'aria-invalid': invalid || undefined,
+        'aria-describedby': invalid ? errorId : undefined,
+      };
+      return <div className="form-field" key={question.id}>
+        <Label htmlFor={question.id}>{question.text} {question.required && '(required)'}</Label>
+        {question.kind === 'written'
+          ? <Textarea {...field} rows={4} onChange={event => updateAnswer(question.id, event.target.value)}/>
+          : <select {...field} className="native-select"
+            onChange={event => updateAnswer(question.id, event.target.value ? Number(event.target.value) : '')}>
           <option value="">Select a rating</option>
           {ratingScale.map(rating => <option value={rating} key={rating}>{rating} / 5</option>)}
-        </select>}
-    </div>)}
+          </select>}
+        {invalid && <p id={errorId} role="alert">
+          {question.kind === 'rating' ? 'Select a rating for this question.' : 'Enter an answer to this question.'}
+        </p>}
+      </div>;
+    })}
     <ErrorMessage text={state.error}/>
     {!locked && <div className="flex flex-wrap gap-2">
-      <Button type="button" variant="outline" disabled={state.pending} onClick={() => void state.run(() => save(answers, false))}>Save draft</Button>
+      <Button type="button" variant="outline" disabled={state.pending} onClick={() => {
+        setInvalidQuestions([]);
+        void state.run(() => save(answers, false));
+      }}>Save draft</Button>
       <Button type="submit" disabled={state.pending}>Submit review</Button>
     </div>}
   </form>;
@@ -194,12 +234,12 @@ export function CycleSettings({ cycle, save }: { cycle: Cycle; save: Save }) {
   </form>;
 }
 
-export function ActionEditor({data,action,save}:{data:ReturnType<typeof workspace>;action?:DevelopmentAction;save:Save}) {
+export function ActionEditor({data,action,goal,save}:{data:ReturnType<typeof workspace>;action?:DevelopmentAction;goal?:{id:string;subjectId:string};save:Save}) {
  const state=useSave();
- const [subject,setSubject]=useState(action?.subjectId||data.actionChoices[0]?.subjectId||'');
+ const [subject,setSubject]=useState(action?.subjectId||goal?.subjectId||data.actionChoices[0]?.subjectId||'');
  const choices=data.actionChoices.find(x=>x.subjectId===subject);
- return <form className="form-stack" onSubmit={event=>{event.preventDefault();const fields=Object.fromEntries(new FormData(event.currentTarget));void state.run(()=>save({...fields,...(action?{id:action.id,revision:action.revision}:{})}));}}>
- <Label htmlFor="action-subject">For</Label><select className="native-select" id="action-subject" name="subjectId" value={subject} onChange={event=>setSubject(event.target.value)}>{data.actionChoices.filter(x=>!action||x.subjectId===action.subjectId).map(x=><option key={x.subjectId} value={x.subjectId}>{x.name}</option>)}</select>
+ return <form className="form-stack" onSubmit={event=>{event.preventDefault();const fields=Object.fromEntries(new FormData(event.currentTarget));void state.run(()=>save({...fields,...(action?{id:action.id,revision:action.revision}:goal?{goalId:goal.id}:{})}));}}>
+ <Label htmlFor="action-subject">For</Label><select className="native-select" id="action-subject" name="subjectId" value={subject} onChange={event=>setSubject(event.target.value)}>{data.actionChoices.filter(x=>!(action||goal)||x.subjectId===subject).map(x=><option key={x.subjectId} value={x.subjectId}>{x.name}</option>)}</select>
  <Label htmlFor="action-owner">Owner</Label><select key={subject} className="native-select" id="action-owner" name="ownerId" defaultValue={action?.ownerId||subject}>{choices?.owners.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select>
  <Label htmlFor="action-title">Action</Label><Input id="action-title" name="title" required defaultValue={action?.title}/>
  <Label htmlFor="action-due">Due date</Label><Input id="action-due" name="due" type="date" required defaultValue={action?.due.slice(0,10)}/>
