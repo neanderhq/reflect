@@ -27,7 +27,7 @@ export type AdviceRequest = Entity & {
   | { status: 'canceled' | 'declined'; resolvedAt: string }
 );
 export interface Audit extends Entity { actorId: string; action: string; targetId: string; at: string; reason?: string; before?: unknown; after?: unknown }
-export interface Notice extends Entity { recipientId: string; kind: 'assignment' | 'reminder' | 'release' | 'invite' | 'reset'; key: string; cycleId?: string; assignmentId?: string; due?: string; href: string; status: 'pending' | 'claimed' | 'disabled' | 'sent' | 'stale' | 'failed'; attempts: number; nextAttempt: string; claim?: string; claimedAt?: string; diagnostic?: string; read: boolean }
+export interface Notice extends Entity { recipientId: string; kind: 'assignment' | 'reminder' | 'release' | 'invite' | 'reset'; key: string; cycleId?: string; assignmentId?: string; due?: string; href: string; status: 'pending' | 'claimed' | 'disabled' | 'sent' | 'stale' | 'failed'; attempts: number; emailFormat?: 2; nextAttempt: string; claim?: string; claimedAt?: string; diagnostic?: string; read: boolean }
 export interface State { people: Person[]; templates: Template[]; cycles: Cycle[]; assignments: Assignment[]; nominations: Nomination[]; summaries: Summary[]; packets: Packet[]; acknowledgments: Acknowledgment[]; goals: DevelopmentGoal[]; actions: DevelopmentAction[]; adviceRequests: AdviceRequest[]; audits: Audit[]; notices: Notice[] }
 export const collections = ['people','templates','cycles','assignments','nominations','summaries','packets','acknowledgments','goals','actions','adviceRequests','audits','notices'] as const;
 export const emptyState = (): State => Object.fromEntries(collections.map(k=>[k,[]])) as unknown as State;
