@@ -150,6 +150,7 @@ export async function verifyCompanyLaunch(
     await press(cycleForm.getByRole('button',{name:'Create cycle',exact:true}));
     await expect(cycleForm).toBeHidden();
     await expect(hr.locator('[data-slot=card-title]').getByText(cycle,{exact:true})).toBeVisible();
+    await aws.tick(origin);
 
     async function accept(page:Page,link:string,email:string,role:string) {
       await page.goto(link);
@@ -166,6 +167,13 @@ export async function verifyCompanyLaunch(
     }
     await accept(colleague,managerInvite,managerEmail,'manager');
     await accept(recipient,employeeInvite,employeeEmail,'employee');
+    const assignmentIds = new Set((await snapshot(recipient)).assignments.map((assignment:{id:string})=>assignment.id));
+    for (const subject of ['You have a review to complete','Reminder: a review is due soon']) {
+      const taskLink = new URL(aws.link(employeeEmail,subject));
+      assert.equal(taskLink.origin,origin);
+      assert.equal(taskLink.searchParams.get('view'),'reviews');
+      assert.ok(assignmentIds.has(taskLink.searchParams.get('review')));
+    }
     await desktop.goto(employeeInvite);
     await desktop.getByLabel('Password').fill(password);
     await press(desktop.getByRole('button',{name:'Set a password',exact:true}));
@@ -248,6 +256,22 @@ export async function verifyCompanyLaunch(
     await expect(recipient.getByText(summary)).toBeVisible();
     await expect(recipient.getByText('Acknowledged',{exact:true})).toBeVisible();
     await shot(recipient,'phone-result-after-restart');
+    const recovery = await desktop.request.post(origin+'/api/auth/recover',{
+      headers:{origin,'X-Lattice-Request':'1'},data:{company,email:employeeEmail},
+    });
+    assert.equal(recovery.status(),200);
+    await aws.tick(origin);
+    const resetLink=aws.link(employeeEmail,'Reset your Reflect password');
+    assert.equal(new URL(resetLink).searchParams.get('kind'),'reset');
+    await desktop.goto(resetLink);
+    await desktop.getByLabel('Password').fill(password+'-reset');
+    await press(desktop.getByRole('button',{name:'Set a password',exact:true}));
+    await expect(desktop.getByRole('heading',{name:'Overview',exact:true})).toBeVisible();
+    assert.equal((await recipient.request.get(origin+'/api/workspace')).status(),401);
+    await recipient.goto(resetLink);
+    await recipient.getByLabel('Password').fill(password);
+    await press(recipient.getByRole('button',{name:'Set a password',exact:true}));
+    await expect(recipient.getByRole('main').getByRole('alert')).toContainText('expired or was already used');
     await expect.poll(()=>aws.writes).toBe(1);
     console.log('PASS: empty company setup, Firebase tenant, managed invite and release inbox, first reviews, protected advice and persisted result after restart.');
   } finally {
