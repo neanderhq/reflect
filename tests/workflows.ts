@@ -45,7 +45,7 @@ async function main(){
  const at=(offset:number)=>new Date(clock+offset*86400000).toISOString();
  const command=<T=unknown>(actor:Actor,name:string,input:Record<string,unknown>={})=>operation(actor,name,input) as Promise<T>;
  const state=()=>loadState(db as unknown as Database,company);
- function req(path:string,cookie?:string,input?:unknown){return new NextRequest(`http://127.0.0.1:3000${path}`,{method:input?'POST':'GET',headers:{origin:process.env.APP_ORIGIN!,'x-lattice-request':'1',...(cookie?{cookie:`lattice_session=${cookie}`} : {}),...(input?{'Content-Type':'application/json'}:{})},...(input?{body:JSON.stringify(input)}:{})});}
+ function req(path:string,cookie?:string,input?:unknown,client?:string){return new NextRequest(`http://127.0.0.1:3000${path}`,{method:input?'POST':'GET',headers:{origin:process.env.APP_ORIGIN!,'x-lattice-request':'1',...(client?{'x-reflect-client-ip':client}:{}),...(cookie?{cookie:`lattice_session=${cookie}`} : {}),...(input?{'Content-Type':'application/json'}:{})},...(input?{body:JSON.stringify(input)}:{})});}
  const fail=(fn:()=>Promise<unknown>,code:string)=>assert.rejects(fn,(e:unknown)=>e instanceof Error&&e.message===code);
  const snapshot=(cookie:string)=>getWorkspace(req('/api/workspace',cookie)).then(async r=>{assert.equal(r.status,200);return r.json();});
  try{
@@ -82,9 +82,32 @@ async function main(){
  const limited=await throttledLogin(person('alex').email);assert.equal(limited.status,429);assert.equal((await limited.json()).error,'RATE_LIMITED');
  const response=await authRoute(req('/api/auth/login',undefined,{company,email:person('alex').email,role:'employee',password}),{params:Promise.resolve({action:'login'})});assert.equal(response.status,429);assert.ok((await response.json()).error,'RATE_LIMITED');
  const derived=await authRoute(req('/api/auth/login',undefined,{company,email:person('alex').email,password}),{params:Promise.resolve({action:'login'})});assert.equal(derived.status,429);assert.ok((await derived.json()).error,'RATE_LIMITED');
- const otherLogin=await authRoute(req('/api/auth/login',undefined,{company,email:person('manager').email,password}),{params:Promise.resolve({action:'login'})});assert.equal(otherLogin.status,200);assert.ok(otherLogin.headers.get('set-cookie')?.includes('HttpOnly'));
+ process.env.AUTH_TRUST_PROXY_CLIENT_IP='1';
+ const limitedClient='2001:0db8:1:2::abcd', unrelatedClient='2001:db8:1:3::1';
+ const expires=new Date(clock+900000);
+ await db.insert(schema.throttles).values([
+   {key:digest('login:client:2001:db8:1:2'),count:300,expires},
+   {key:digest('recover:client:2001:db8:1:2'),count:100,expires},
+   {key:digest('setup:client:2001:db8:1:2'),count:5,expires},
+ ]);
+ const otherCredentials={company,email:person('manager').email,password};
+ const authRequest=(action:string,input:unknown,client:string)=>authRoute(
+   req('/api/auth/'+action,undefined,input,client),{params:Promise.resolve({action})}
+ );
+ assert.equal((await authRequest('login',otherCredentials,limitedClient)).status,429);
+ assert.equal((await authRequest('setup',{},limitedClient)).status,429);
+ const resetInput={company,email:person('alex').email};
+ const recoveryHeaders=(client:string)=>req('/api/auth/recover',undefined,resetInput,client).headers;
+ await fail(()=>recover(resetInput,recoveryHeaders(limitedClient)),'RATE_LIMITED');
+ const otherLogin=await authRequest('login',otherCredentials,unrelatedClient);
+ assert.equal(otherLogin.status,200);assert.ok(otherLogin.headers.get('set-cookie')?.includes('HttpOnly'));
+ const reset=await recover(resetInput,recoveryHeaders(unrelatedClient));assert.ok(reset.syntheticLink);
+ const unrelatedSetup={setupKey:process.env.HR_SETUP_KEY,company:'workflow-setup',companyName:'Setup company',email:'hr@setup.test',name:'Setup HR',password};
+ assert.equal((await authRequest('setup',unrelatedSetup,unrelatedClient)).status,200);
+ assert.equal((await authRequest('setup',unrelatedSetup,limitedClient)).status,409);
+ delete process.env.AUTH_TRUST_PROXY_CLIENT_IP;
  const csrfRejected=await postWorkspace(new NextRequest('http://127.0.0.1:3000/api/workspace',{method:'POST',body:JSON.stringify({command:'reminders'}),headers:{cookie:`lattice_session=${hrCookie}`}}));assert.equal(csrfRejected.status,403);
- const reset=await recover({company,email:person('alex').email});const resetToken=new URL(reset.syntheticLink!,'http://local').searchParams.get('token')!;
+ const resetToken=new URL(reset.syntheticLink,'http://local').searchParams.get('token')!;
  cookies.alex=await redeem({token:resetToken,kind:'reset',password});actors.alex=await actorFromToken(cookies.alex);
  assert.equal((await getWorkspace(req('/api/workspace',cookies.manager))).status,200);assert.equal((await getWorkspace(req('/api/workspace',cookies.alex))).status,200);
  assert.deepEqual(await recover({company,email:'absent@workflow.test'}),{ok:true});

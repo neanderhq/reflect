@@ -1,4 +1,5 @@
 import { timingSafeEqual, randomUUID } from 'node:crypto';
+import { isIP } from 'node:net';
 import { and, eq, sql, gt } from 'drizzle-orm';
 import { getDb, transaction, loadState, persistState, uniqueEmail, waitForDbReady, Database } from './db';
 import { Actor, AppError, email, id, text, requireThat, emptyState } from './model';
@@ -7,11 +8,27 @@ import { audit, enqueue, stale } from './service';
 import { member, hr } from './policy';
 import { claimIdentity, identities, recoverIdentity } from './native-auth';
 import { digest, verifyPassword, validatePassword, newSession, throttle, issueToken, checkSessionInTransaction } from './session';
-export async function login(input:Record<string,unknown>) {
+async function throttleClient(action:string,limit:number,headers?:Headers) {
+ // Enable only when the ingress strips and overwrites this header with the client IP.
+ if(process.env.AUTH_TRUST_PROXY_CLIENT_IP!=='1')return;
+ const address=headers?.get('x-reflect-client-ip');
+ if(!address||address.length>45||!/^[0-9a-fA-F:.]+$/.test(address))return;
+ const family=isIP(address);
+ if(!family)return;
+ const canonical=new URL(`http://[${family===4?'::ffff:':''}${address}]`).hostname.slice(1,-1);
+ if(canonical.startsWith('::ffff:'))return throttle(action+':client:'+canonical,limit);
+ // Group IPv6 addresses by /64 so devices rotating addresses share a quota.
+ const [start,end]=canonical.split('::');
+ const left=start?start.split(':'):[];
+ const right=end?end.split(':'):[];
+ const groups=end===undefined?left:[...left,...Array<string>(8-left.length-right.length).fill('0'),...right];
+ await throttle(action+':client:'+groups.slice(0,4).join(':'),limit);
+}
+export async function login(input:Record<string,unknown>,headers?:Headers) {
  const address=email(input.email),companyId=id(input.company),role=typeof input.role==='string'&&input.role?input.role:'';
  const password=typeof input.password==='string'&&input.password.length<=256?input.password:'';
+ await throttleClient('login',300,headers);
  await throttle('login:'+companyId+':'+address);
- await throttle('global-login',300);
  return transaction(companyId,async(s,db)=>{
    const p=s.people.find(p=>p.email===address);
    requireThat(p?.active&&(!role||p.role===role)&&password,'INVALID_CREDENTIALS',401);
@@ -28,10 +45,12 @@ export async function login(input:Record<string,unknown>) {
    return newSession(db,{companyId,personId:p.id},p.authVersion);
  }).catch(e=>{if(e instanceof AppError&&e.code==='NOT_FOUND')throw new AppError('INVALID_CREDENTIALS',401);throw e;});
 }
-export async function setup(input:Record<string,unknown>) {
- await throttle('setup',5);
+export async function setup(input:Record<string,unknown>,headers?:Headers) {
  const configured=process.env.HR_SETUP_KEY;const supplied=String(input.setupKey||'');
- requireThat(configured&&timingSafeEqual(Buffer.from(digest(configured)),Buffer.from(digest(supplied))),'SETUP_NOT_AUTHORIZED',403);
+ if(!configured||!timingSafeEqual(Buffer.from(digest(configured)),Buffer.from(digest(supplied)))) {
+   await throttleClient('setup',5,headers);
+   throw new AppError('SETUP_NOT_AUTHORIZED',403);
+ }
  const companyId=id(input.company),name=text(input.companyName,120),address=email(input.email),fullName=text(input.name,120);
  requireThat(name&&fullName);
  const password=validatePassword(input.password);
@@ -54,12 +73,16 @@ export async function invite(actor:Actor,input:Record<string,unknown>) {
  await throttle('invite:'+actor.companyId+':'+actor.personId,30);
  return transaction(actor.companyId,async(s,db)=>{await checkSessionInTransaction(actor,db,s);const p=member(s,actor.personId);hr(p);const person=s.people.find(x=>x.id===input.personId&&x.active);requireThat(person,'NOT_FOUND',404);requireThat(!person.managedUid&&!person.passwordHash,'ALREADY_ACTIVATED',409);const issued=await issueToken(db,actor.companyId,person.id,'invite');enqueue(s,person.id,'invite',issued.hash,'/login');audit(s,p,'invite.created',person.id);return {ok:true,...(process.env.APP_ENV==='synthetic'&&process.env.NODE_ENV!=='production'&&!process.env.DATABASE_URL&&person.email.endsWith('.test')?{syntheticLink:`/login?token=${issued.value}&kind=invite`}:{})};});
 }
-export async function recover(input:Record<string,unknown>) {
- const address=email(input.email),companyId=id(input.company);await throttle('recover:'+companyId+':'+address,4);await throttle('global-recover',100);
+export async function recover(input:Record<string,unknown>,headers?:Headers) {
+ const address=email(input.email),companyId=id(input.company);
+ await throttleClient('recover',100,headers);
+ await throttle('recover:'+companyId+':'+address,4);
  try{return await transaction(companyId,async(s,db)=>{const p=s.people.find(x=>x.email===address&&x.active);if(!p)return{ok:true};const issued=await issueToken(db,companyId,p.id,'reset');enqueue(s,p.id,'reset',issued.hash,'/login');return{ok:true,...(process.env.APP_ENV==='synthetic'&&process.env.NODE_ENV!=='production'&&!process.env.DATABASE_URL&&address.endsWith('.test')?{syntheticLink:`/login?token=${issued.value}&kind=reset`}:{})};});}catch(e){if(e instanceof AppError&&e.code==='NOT_FOUND')return{ok:true};throw e;}
 }
-export async function redeem(input:Record<string,unknown>) {
- const value=text(input.token,100),kind=text(input.kind,20);requireThat(kind==='invite'||kind==='reset');await throttle('redeem:'+digest(value),5);const password=validatePassword(input.password);
+export async function redeem(input:Record<string,unknown>,headers?:Headers) {
+ const value=text(input.token,100),kind=text(input.kind,20);requireThat(kind==='invite'||kind==='reset');
+ await throttleClient('redeem',100,headers);
+ await throttle('redeem:'+digest(value),5);const password=validatePassword(input.password);
  await waitForDbReady();const [token]=await getDb().select().from(tokens).where(and(eq(tokens.hash,digest(value)),eq(tokens.kind,kind),gt(tokens.expires,new Date())));requireThat(token,'TOKEN_INVALID_OR_EXPIRED',400);
  return transaction(token.companyId,async(s,db)=>{const consumed=await db.delete(tokens).where(and(eq(tokens.hash,token.hash),gt(tokens.expires,new Date()))).returning();requireThat(consumed.length,'TOKEN_INVALID_OR_EXPIRED',400);const p=member(s,token.personId);p.managedUid=kind==='reset'?await recoverIdentity(p.email,password,p.managedUid):await claimIdentity(p.email,password);p.passwordHash='';p.authVersion++;await db.delete(sessions).where(and(eq(sessions.companyId,token.companyId),eq(sessions.personId,p.id)));audit(s,p,'password.changed',p.id);for(const n of s.notices.filter(n=>n.recipientId===p.id&&(n.kind==='invite'||n.kind==='reset')))n.status='stale';return newSession(db,{companyId:token.companyId,personId:p.id},p.authVersion);});
 }
