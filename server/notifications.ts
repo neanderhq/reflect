@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { SESv2Client, SendEmailCommand } from '@aws-sdk/client-sesv2';
-import { eq, and, gt } from 'drizzle-orm';
+import { eq, and, gt, sql } from 'drizzle-orm';
 import { getDb, transaction, waitForDbReady } from './db';
-import { companies,tokens } from './schema';
+import { companies,throttles,tokens } from './schema';
 import { enqueue,stale } from './service';
 import { unseal } from './session';
 import { mailConfigured, notConfigured } from './mail-config';
@@ -48,7 +48,9 @@ export function configuredMail(send?: SendEmail): MailProvider {
 }
 export async function runOutbox(provider:MailProvider=disabledMail) {
  await waitForDbReady();
- const tenants=await getDb().select().from(companies);let processed=0;
+ const db=getDb();
+ await db.delete(throttles).where(sql`${throttles.expires} < now()`);
+ const tenants=await db.select().from(companies);let processed=0;
  for(const tenant of tenants){
  await transaction(tenant.id,s=>{for(const a of s.assignments){const c=s.cycles.find(c=>c.id===a.cycleId);if(c?.status==='open'&&Date.now()>=Date.parse(c.start)&&a.status==='draft'&&Date.parse(c.reviewDue)-Date.now()<7*86400000&&Date.parse(c.reviewDue)>=Date.now())enqueue(s,a.authorId,'reminder',`reminder:${a.id}:${c.reviewDue}`,`/?view=reviews&review=${a.id}`,{cycleId:c.id,assignmentId:a.id,due:c.reviewDue});}stale(s);
  // Ambiguous delivery after a crash must be reconciled with the provider, never blindly retried.

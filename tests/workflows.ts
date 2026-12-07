@@ -231,7 +231,24 @@ async function main(){
  const job=(proof:string)=>new NextRequest('http://127.0.0.1:3000/api/jobs',{method:'POST',headers:{authorization:`Bearer ${proof}`}});
  assert.equal((await jobs(job(process.env.SCHEDULER_SECRET!))).status,403);
  delete process.env.NEANDER_EMAIL_FROM;
+
+ const admissionKey=digest('global-redeem');
+ const expiredThrottleKey=digest('expired-throttle-fixture');
+ const admission={count:99,expires:new Date(dateNow()+900000)};
+ await db.insert(schema.throttles).values({key:admissionKey,...admission})
+   .onConflictDoUpdate({target:schema.throttles.key,set:admission});
+ await db.insert(schema.throttles).values({key:expiredThrottleKey,count:1,expires:new Date(0)});
+ const throttleKeys=async()=>(await db.select({key:schema.throttles.key}).from(schema.throttles)).map(row=>row.key).sort();
+ const keysBefore=await throttleKeys();
+ await fail(()=>redeem({token:'unknown-invite',kind:'invite',password}),'TOKEN_INVALID_OR_EXPIRED');
+ await fail(()=>redeem({token:'unknown-reset',kind:'reset',password}),'RATE_LIMITED');
+ await fail(()=>redeem({token:'another-unknown-invite',kind:'invite',password}),'RATE_LIMITED');
+ assert.deepEqual(await throttleKeys(),keysBefore);
+
  assert.equal((await jobs(job(outboxProof()!))).status,200);
+ const activeKeys=await throttleKeys();
+ assert.ok(activeKeys.includes(admissionKey));
+ assert.ok(!activeKeys.includes(expiredThrottleKey));
  const closedBeforeDispatch=await command<Cycle>(hr,'cycle',{name:'Close before dispatch',start:at(-1),nominationDue:at(1),reviewDue:at(2),releaseDate:at(3),participantIds:currentPeople.map(p=>p.id),templateIds:templates.map(t=>t.id)});await runOutbox(disabledMail);await command(hr,'cycle.status',{id:closedBeforeDispatch.id,revision:0,status:'closed',reason:'Test lifecycle transition'});const beforeClosedSend=sent.length;await runOutbox(good);assert.equal(sent.length,beforeClosedSend);assert.ok((await state()).notices.filter(n=>n.cycleId===closedBeforeDispatch.id).every(n=>n.status==='stale'));
  rState=await state();const rc=rState.cycles.find(c=>c.id===reminderCycle.id)!;await command(hr,'cycle.status',{id:rc.id,revision:rc.revision,status:'closed',reason:'Test lifecycle transition'});await runOutbox(good);assert.ok((await state()).notices.filter(n=>n.cycleId===rc.id).every(n=>n.status==='sent'||n.status==='stale'));
  console.log('PASS 7: native SES command and conservative failures, missing-provider diagnostics, retry/backoff, parallel dedupe, stale submission/closure and protected job endpoint; no external sends');
