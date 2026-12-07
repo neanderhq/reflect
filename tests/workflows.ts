@@ -72,8 +72,23 @@ async function main(){
  const invitation=await invite(hr,{personId:p.id});assert.ok(invitation.syntheticLink);
  const token=new URL(invitation.syntheticLink!,'http://local').searchParams.get('token')!;
  const stored=(await db.select().from(schema.tokens).where(eq(schema.tokens.hash,digest(token))))[0];assert.ok(stored);assert.ok(!stored.sealed.includes(token));
+ const pendingReset=who==='drew'?await recover({company,email:p.email}):undefined;
  cookies[who]=await redeem({token,kind:'invite',password});actors[who]=await actorFromToken(cookies[who]);
  await fail(()=>redeem({token,kind:'invite',password}),'TOKEN_INVALID_OR_EXPIRED');
+ if (pendingReset) {
+   assert.ok(pendingReset.syntheticLink);
+   const pendingToken=new URL(pendingReset.syntheticLink,'http://local').searchParams.get('token')!;
+   await fail(()=>redeem({token:pendingToken,kind:'reset',password}),'TOKEN_INVALID_OR_EXPIRED');
+   const signedIn=await login({company,email:p.email,password});
+   assert.equal((await actorFromToken(signedIn)).personId,p.id);
+
+   const freshReset=await recover({company,email:p.email});
+   assert.ok(freshReset.syntheticLink);
+   const freshToken=new URL(freshReset.syntheticLink,'http://local').searchParams.get('token')!;
+   cookies[who]=await redeem({token:freshToken,kind:'reset',password});
+   actors[who]=await actorFromToken(cookies[who]);
+   await fail(()=>redeem({token:freshToken,kind:'reset',password}),'TOKEN_INVALID_OR_EXPIRED');
+ }
  }
  const alex=actors.alex,manager=actors.manager;
  await fail(()=>login({company,email:person('alex').email,role:'manager',password}),'INVALID_CREDENTIALS');
