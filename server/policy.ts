@@ -21,9 +21,15 @@ export function feedbackProjection(s:State,c:Cycle,subjectId:string):Feedback[] 
     answers:a.questions.filter(q=>a.answers[q.id]!==undefined && a.answers[q.id]!=='').map(q=>({question:q.text,value:a.answers[q.id]}))
   }));
 }
+function visibleFeedback(s:State,p:Person,c:Cycle,subjectId:string,feedback:Feedback[]) {
+  // Packet recipients and managers with review access can also see approved nominations.
+  if(p.role==='hr_admin'||c.policy.peer.disclose||!s.nominations.some(n=>n.cycleId===c.id&&n.subjectId===subjectId&&n.status==='approved'))return feedback;
+  return feedback.filter(f=>f.type!=='peer');
+}
 export function packetProjection(s:State,p:Person,packet:Packet):Packet|null {
   const c=cycle(s,packet.cycleId); if(packet.subjectId!==p.id && !canManage(s,p,c,packet.subjectId)) return null;
-  return {...packet,feedback:packet.feedback.filter(f=>c.policy[f.type].include).map(f=>{const {authorName,...anonymous}=f;return c.policy[f.type].disclose?f:anonymous;})};
+  const feedback=visibleFeedback(s,p,c,packet.subjectId,packet.feedback);
+  return {...packet,feedback:feedback.filter(f=>c.policy[f.type].include).map(f=>{const {authorName,...anonymous}=f;return c.policy[f.type].disclose?f:anonymous;})};
 }
 export function actionAllowed(s:State,p:Person,subjectId:string) { return p.id===subjectId || p.role==='hr_admin' || (p.role==='manager' && s.people.some(x=>x.id===subjectId && x.managerId===p.id)); }
 export function goalWritable(s:State,p:Person,subjectId:string) {
@@ -66,7 +72,7 @@ export function workspace(s:State,p:Person) {
     cycles:permittedCycles.map(c=>p.role==='hr_admin'?c:{...c,templates:[],roster:c.roster.filter(r=>r.id===p.id||historicalManager(s,p,c,r.id))}),
     assignments:s.assignments.map(a=>assignmentProjection(s,p,a)).filter(assignment=>assignment!==null),
     nominations,
-    feedback:s.cycles.flatMap(c=>c.roster.filter(r=>canManage(s,p,c,r.id)).map(r=>({cycleId:c.id,subjectId:r.id,feedback:feedbackProjection(s,c,r.id)}))),
+    feedback:s.cycles.flatMap(c=>c.roster.filter(r=>canManage(s,p,c,r.id)).map(r=>({cycleId:c.id,subjectId:r.id,feedback:visibleFeedback(s,p,c,r.id,feedbackProjection(s,c,r.id))}))),
     submittedFeedback:p.role==='hr_admin'?s.assignments.filter(a=>a.status==='submitted').map(a=>({...a,authorName:s.people.find(x=>x.id===a.authorId)?.name})):[],
     summaries:s.summaries.filter(x=>canManage(s,p,cycle(s,x.cycleId),x.subjectId)),
     packets,

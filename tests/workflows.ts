@@ -162,6 +162,15 @@ async function main(){
  clock=Date.parse((await state()).cycles[0].releaseDate)+1;
  await fail(async()=>command(actors.blair,'review.save',{id:(await state()).assignments.find(a=>a.authorId===person('blair').id)!.id,revision:1,answers:{}}),'PHASE_DEADLINE_PASSED');
  const packet=await command<Packet>(hr,'release',{cycleId:cycle.id,subjectId:person('alex').id,revision:summary.revision,expectedVersion:0});assert.equal(packet.version,1);assert.ok(!packet.feedback.some(f=>f.type==='self'));assert.ok(packet.feedback.filter(f=>f.type==='peer').every(f=>!f.authorName));
+ const recipientView=await snapshot(cookies.alex);
+ assert.deepEqual(recipientView.nominations,[{...nomination,status:'approved'}]);
+ const releasedPacket:Packet|undefined=recipientView.packets.find((item:Packet)=>item.id===packet.id);
+ assert.ok(releasedPacket);
+ assert.ok(!releasedPacket.feedback.some(f=>f.type==='peer'));
+ const hrView=await snapshot(hrCookie);
+ const hrPeer=hrView.submittedFeedback.find((item:Assignment)=>item.cycleId===cycle.id&&item.subjectId===packet.subjectId&&item.type==='peer');
+ assert.equal(hrPeer?.authorId,person('blair').id);
+ assert.equal(hrPeer?.authorName,person('blair').name);
  await command(actors.alex,'acknowledge',{id:packet.id});await command(actors.alex,'acknowledge',{id:packet.id});assert.equal((await state()).acknowledgments.length,1);
  await fail(async()=>command(hr,'release',{cycleId:cycle.id,subjectId:person('alex').id,revision:summary.revision,expectedVersion:0}),'PACKET_VERSION_CONFLICT');
  await command(hr,'release',{cycleId:cycle.id,subjectId:person('alex').id,revision:summary.revision,expectedVersion:1});assert.equal((await snapshot(cookies.alex)).packets.length,2);
