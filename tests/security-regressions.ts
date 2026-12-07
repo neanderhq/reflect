@@ -13,6 +13,7 @@ import { emptyState, reviewTypes, type Person, type Cycle } from '../server/mode
 import { generate, enqueue } from '../server/service';
 import { workspace } from '../server/policy';
 import { passwordHash, verifyPassword, newSession } from '../server/session';
+import { body as parseBody } from '../server/http';
 import { GET as getWorkspace, POST as postWorkspace } from '../app/api/workspace/route';
 import { GET as getExport } from '../app/api/export/route';
 
@@ -106,18 +107,38 @@ try {
     return new NextRequest(`http://127.0.0.1:3000${path}`,{method:input?'POST':'GET',headers:{...(cookie?{cookie:`lattice_session=${cookie}`} : {}),origin:'http://127.0.0.1:3000','x-lattice-request':'1',...(input?{'content-type':'application/json'}:{})},...(input?{body:JSON.stringify(input)}:{})});
   }
   assert.equal((await getWorkspace(request('/api/workspace'))).status,401);
-  let anonymousPulls=0;
-  const anonymousBody=new ReadableStream<Uint8Array>({
-    pull(controller){
-      anonymousPulls++;
-      controller.enqueue(Buffer.from('[]'));
+  for(const cookie of [undefined,'invalid-session']){
+    let pulls=0;
+    const unreadBody=new ReadableStream<Uint8Array>({
+      pull(controller){
+        pulls++;
+        controller.enqueue(Buffer.from('[]'));
+        controller.close();
+      },
+    },{highWaterMark:0});
+    const unreadInit={method:'POST',headers:request('/api/workspace',cookie,[]).headers,body:unreadBody,duplex:'half' as const};
+    const unreadRequest=new NextRequest('http://127.0.0.1:3000/api/workspace',unreadInit);
+    assert.equal((await postWorkspace(unreadRequest)).status,401);
+    assert.equal(pulls,0,'Workspace POST must validate the session before reading the request body');
+  }
+
+  const character='é';
+  const reviewText=character+'x'.repeat(250000-Buffer.byteLength(JSON.stringify({text:character})));
+  const exactBody=Buffer.from(JSON.stringify({text:reviewText}));
+  assert.equal(exactBody.byteLength,250000);
+  const split=exactBody.indexOf(Buffer.from(character))+1;
+  const exactStream=new ReadableStream<Uint8Array>({
+    start(controller){
+      controller.enqueue(exactBody.subarray(0,split));
+      controller.enqueue(exactBody.subarray(split));
       controller.close();
     },
-  },{highWaterMark:0});
-  const anonymousInit={method:'POST',headers:request('/api/workspace',undefined,[]).headers,body:anonymousBody,duplex:'half' as const};
-  const anonymousRequest=new NextRequest('http://127.0.0.1:3000/api/workspace',anonymousInit);
-  assert.equal((await postWorkspace(anonymousRequest)).status,401);
-  assert.equal(anonymousPulls,0,'Unauthenticated workspace POST must leave the request body unread');
+  });
+  const exactInit={method:'POST',headers:request('/api/workspace',employeeCookie,{}).headers,body:exactStream,duplex:'half' as const};
+  const exactRequest=new NextRequest('http://127.0.0.1:3000/api/workspace',exactInit);
+  assert.equal(exactRequest.headers.has('content-length'),false);
+  assert.deepEqual(await parseBody(exactRequest),{text:reviewText});
+
   const chunks=[Buffer.from('{"command":"review.save"}'.padEnd(250000)),Uint8Array.of(32),Uint8Array.of(32)];
   let consumed=0,cancelled=false;
   const stream=new ReadableStream<Uint8Array>({
