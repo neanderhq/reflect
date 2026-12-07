@@ -106,7 +106,18 @@ try {
     return new NextRequest(`http://127.0.0.1:3000${path}`,{method:input?'POST':'GET',headers:{...(cookie?{cookie:`lattice_session=${cookie}`} : {}),origin:'http://127.0.0.1:3000','x-lattice-request':'1',...(input?{'content-type':'application/json'}:{})},...(input?{body:JSON.stringify(input)}:{})});
   }
   assert.equal((await getWorkspace(request('/api/workspace'))).status,401);
-  assert.equal((await postWorkspace(request('/api/workspace',undefined,[]))).status,401);
+  let anonymousPulls=0;
+  const anonymousBody=new ReadableStream<Uint8Array>({
+    pull(controller){
+      anonymousPulls++;
+      controller.enqueue(Buffer.from('[]'));
+      controller.close();
+    },
+  },{highWaterMark:0});
+  const anonymousInit={method:'POST',headers:request('/api/workspace',undefined,[]).headers,body:anonymousBody,duplex:'half' as const};
+  const anonymousRequest=new NextRequest('http://127.0.0.1:3000/api/workspace',anonymousInit);
+  assert.equal((await postWorkspace(anonymousRequest)).status,401);
+  assert.equal(anonymousPulls,0,'Unauthenticated workspace POST must leave the request body unread');
   const chunks=[Buffer.from('{"command":"review.save"}'.padEnd(250000)),Uint8Array.of(32),Uint8Array.of(32)];
   let consumed=0,cancelled=false;
   const stream=new ReadableStream<Uint8Array>({
