@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, writeFile, cp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
+import { mock } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
@@ -105,6 +106,28 @@ try {
     return new NextRequest(`http://127.0.0.1:3000${path}`,{method:input?'POST':'GET',headers:{...(cookie?{cookie:`lattice_session=${cookie}`} : {}),origin:'http://127.0.0.1:3000','x-lattice-request':'1',...(input?{'content-type':'application/json'}:{})},...(input?{body:JSON.stringify(input)}:{})});
   }
   assert.equal((await getWorkspace(request('/api/workspace'))).status,401);
+  assert.equal((await postWorkspace(request('/api/workspace',undefined,[]))).status,401);
+  const chunks=[Buffer.from('{"command":"review.save"}'.padEnd(250000)),Uint8Array.of(32),Uint8Array.of(32)];
+  let consumed=0,cancelled=false;
+  const stream=new ReadableStream<Uint8Array>({
+    pull(controller){
+      controller.enqueue(chunks[consumed++]);
+      if(consumed===chunks.length)controller.close();
+    },
+    cancel(){cancelled=true;},
+  },{highWaterMark:0});
+  const init={method:'POST',headers:request('/api/workspace',employeeCookie,{}).headers,body:stream,duplex:'half' as const};
+  const oversized=new NextRequest('http://127.0.0.1:3000/api/workspace',init);
+  assert.equal(oversized.headers.has('content-length'),false);
+  const transaction=mock.method(db,'transaction');
+  try{
+    const rejected=await postWorkspace(oversized);
+    assert.equal(rejected.status,413);
+    assert.deepEqual(await rejected.json(),{error:'BODY_TOO_LARGE'});
+    assert.equal(consumed,2);
+    assert.equal(cancelled,true);
+    assert.equal(transaction.mock.callCount(),0);
+  }finally{transaction.mock.restore();}
   const response=await getWorkspace(request('/api/workspace',employeeCookie));assert.equal(response.status,200);
   const payload=await response.json();assert.deepEqual(payload.people.map((p:{id:string})=>p.id),['employee']);
   assert.ok(!JSON.stringify(payload).includes('private-hash'));
