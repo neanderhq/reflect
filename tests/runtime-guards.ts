@@ -16,6 +16,7 @@ async function main(){
  for (const [target, expected] of [
   ...[null, '//attacker.test', '/\t/attacker.test', '/\n/attacker.test', '/\\attacker.test', 'https://attacker.test', 'javascript:alert(1)',
    '//reflect.test//reviews/..', '//reflect.test///'].map(target => [target, '/'] as const),
+  ['/reviews/..//', '/'],
   ['/?view=reviews#open', '/?view=reviews#open'],
   ['/cycles/../reviews?draft=1', '/reviews?draft=1'],
  ] as const) {
