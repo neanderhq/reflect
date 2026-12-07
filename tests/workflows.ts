@@ -20,6 +20,7 @@ import { outboxProof } from '../server/scheduler';
 import { useIdentityFixture } from './support/identity';
 import { GET as getWorkspace, POST as postWorkspace } from '../app/api/workspace/route';
 import { GET as getExport } from '../app/api/export/route';
+import { GET as getBackup } from '../app/api/backup/route';
 import { GET as getTemplate } from '../app/api/people/template/route';
 import { POST as jobs } from '../app/api/jobs/route';
 import { POST as authRoute } from '../app/api/auth/[action]/route';
@@ -122,6 +123,18 @@ async function main(){
  const c0=(await state()).cycles[0];clock=Date.parse(c0.nominationDue)+1;await fail(async()=>command(manager,'nomination.decide',{id:nomination.id,approve:true}),'PHASE_DEADLINE_PASSED');clock=dateNow();
  await command(hr,'cycle.update',{id:cycle.id,revision:0,start:at(1),nominationDue:at(2),reviewDue:at(3),releaseDate:at(4)});await fail(async()=>command(actors.blair,'review.save',{id:(await state()).assignments.find(a=>a.authorId===person('blair').id)!.id,revision:0,answers:{}}),'PHASE_NOT_STARTED');
  await command(hr,'cycle.update',{id:cycle.id,revision:1,start:at(-1)});
+ const draft=(await state()).assignments.find(x=>x.authorId===person('blair').id&&x.type==='self')!;
+ const draftAnswer='Notes for my next reflection';
+ await command(actors.blair,'review.save',{id:draft.id,revision:draft.revision,answers:{[draft.questions[0].id]:draftAnswer}});
+ const backupResponse=await getBackup(req('/api/backup',hrCookie));
+ assert.equal(backupResponse.status,200);
+ const backupText=await backupResponse.text();
+ assert.ok(!backupText.includes(draftAnswer));
+ const backupAssignments:Assignment[]=JSON.parse(backupText).data.assignments;
+ assert.deepEqual(backupAssignments.find(x=>x.id===draft.id)?.answers,{});
+ assert.equal(backupAssignments.find(x=>x.id===a.id)?.answers[a.questions[0].id],'Submitted self example');
+ const authorAssignments:Assignment[]=(await snapshot(cookies.blair)).assignments;
+ assert.equal(authorAssignments.find(x=>x.id===draft.id)?.answers[draft.questions[0].id],draftAnswer);
  console.log('PASS 2–3: all four review types, approval, idempotent assignments, template snapshots, validation, draft privacy, submit lock, audited reopen and concurrent saves');
 
  for(const assignment of (await state()).assignments.filter(x=>x.status==='draft')){
