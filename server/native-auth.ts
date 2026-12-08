@@ -1,6 +1,8 @@
-import { getApps, initializeApp } from 'firebase-admin/app';
+import { randomUUID } from 'node:crypto';
+import { applicationDefault, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { AppError, requireThat } from './model';
+import { createTenantPasswordUser, TenantEnrollmentError } from './tenant-password-user';
 
 type Identity = { uid: string; email?: string; disabled?: boolean; tokensValidAfterTime?: string };
 type IdentityService = {
@@ -29,11 +31,12 @@ export function identities(): IdentityService {
   requireThat(nativeAuthConfigured(), 'MANAGED_SIGN_IN_UNAVAILABLE', 503);
   const projectId = process.env.NEANDER_AUTH_PROJECT_ID!;
   const tenantId = process.env.NEANDER_AUTH_TENANT_ID!;
-  const app = getApps().find(app => app.name === 'reflect') ?? initializeApp({ projectId }, 'reflect');
+  const emulator = process.env.FIREBASE_AUTH_EMULATOR_HOST;
+  const credential = applicationDefault();
+  const app = getApps().find(app => app.name === 'reflect') ?? initializeApp({ projectId, credential }, 'reflect');
   const auth = getAuth(app).tenantManager().authForTenant(tenantId);
   return {
     async authenticate(address, password) {
-      const emulator = process.env.FIREBASE_AUTH_EMULATOR_HOST;
       const origin = emulator ? `http://${emulator}/identitytoolkit.googleapis.com` : 'https://identitytoolkit.googleapis.com';
       const url = new URL('/v1/accounts:signInWithPassword', origin + '/');
       if (emulator) url.pathname = '/identitytoolkit.googleapis.com' + url.pathname;
@@ -61,7 +64,21 @@ export function identities(): IdentityService {
     },
     find: address => optional(() => auth.getUserByEmail(address)),
     account: uid => optional(() => auth.getUser(uid)),
-    async create(address,password) { return auth.createUser({ email: address, password }); },
+    async create(address, password) {
+      if (emulator) return auth.createUser({ email: address, password });
+      try {
+        return await createTenantPasswordUser(
+          { uid: randomUUID(), email: address, password },
+          async () => (await credential.getAccessToken()).access_token,
+        );
+      } catch (error) {
+        if (error instanceof TenantEnrollmentError) {
+          const enrolled = await optional(() => auth.getUserByEmail(address));
+          if (enrolled) return enrolled;
+        }
+        throw new AppError('MANAGED_SIGN_IN_UNAVAILABLE', 503);
+      }
+    },
     async changePassword(uid,password) { await auth.updateUser(uid,{password}); },
   };
 }
