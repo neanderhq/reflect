@@ -10,7 +10,7 @@ import { PDFDocument, PDFArray, PDFRawStream, decodePDFRawStream } from 'pdf-lib
 import { parse } from 'csv-parse/sync';
 import * as schema from '../server/schema';
 import { setTestDb, loadState, transaction, type Database } from '../server/db';
-import { type Actor, type Cycle, type Template, type Assignment, type Summary, type Packet, reviewTypes } from '../server/model';
+import { AppError, type Actor, type Cycle, type Template, type Assignment, type Summary, type Packet, reviewTypes } from '../server/model';
 import { operation } from '../server/service';
 import { login, setup, invite, recover, redeem, logout } from '../server/auth';
 import { actorFromToken, digest, newSession } from '../server/session';
@@ -61,20 +61,44 @@ async function main(){
  const revisedCsv=csv.replace('Drew Peer,Product,Specialist','Drew Peer,Product,Senior specialist');const updatePreview=await command<any>(hr,'people.preview',{csv:revisedCsv});await command(hr,'people.apply',{csv:revisedCsv,directoryVersion:updatePreview.directoryVersion});assert.equal((await state()).people.find(x=>x.email==='drew@workflow.test')!.title,'Senior specialist');
  const people=(await state()).people;const person=(email:string)=>people.find(p=>p.email===email+'@workflow.test')!;
  const actors:Record<string,Actor>={hr},cookies:Record<string,string>={hr:hrCookie};
- for(const who of ['manager','alex','blair','casey','drew']){
- const p=person(who);
- if (who==='drew') {
-   const expired=await invite(hr,{personId:p.id});
-   const expiredToken=new URL(expired.syntheticLink!,'http://local').searchParams.get('token')!;
-   await db.update(schema.tokens).set({expires:new Date(0)}).where(eq(schema.tokens.hash,digest(expiredToken)));
-   await fail(()=>redeem({token:expiredToken,kind:'invite',password}),'TOKEN_INVALID_OR_EXPIRED');
+ const invitePerson=(who:string)=>invite(hr,{personId:person(who).id});
+ const managerInvite=await invitePerson('manager');
+ const limitedInvite=await invitePerson('drew');
+ const limitedToken=new URL(limitedInvite.syntheticLink!,'http://local').searchParams.get('token')!;
+ for(let attempt=0;attempt<5;attempt++){
+   await assert.rejects(()=>redeem({token:limitedToken,kind:'invite',password:''}),(error:unknown)=>
+     error instanceof AppError&&error.code!=='RATE_LIMITED'&&error.code!=='TOKEN_INVALID_OR_EXPIRED');
  }
- const invitation=await invite(hr,{personId:p.id});assert.ok(invitation.syntheticLink);
- const token=new URL(invitation.syntheticLink!,'http://local').searchParams.get('token')!;
- const stored=(await db.select().from(schema.tokens).where(eq(schema.tokens.hash,digest(token))))[0];assert.ok(stored);assert.ok(!stored.sealed.includes(token));
- cookies[who]=await redeem({token,kind:'invite',password});actors[who]=await actorFromToken(cookies[who]);
- await fail(()=>redeem({token,kind:'invite',password}),'TOKEN_INVALID_OR_EXPIRED');
+ await fail(()=>redeem({token:limitedToken,kind:'invite',password}),'RATE_LIMITED');
+
+ const activate=async(who:string,invitation:Awaited<ReturnType<typeof invite>>)=>{
+   assert.ok(invitation.syntheticLink);
+   const token=new URL(invitation.syntheticLink,'http://local').searchParams.get('token')!;
+   const stored=(await db.select().from(schema.tokens).where(eq(schema.tokens.hash,digest(token))))[0];assert.ok(stored);assert.ok(!stored.sealed.includes(token));
+   cookies[who]=await redeem({token,kind:'invite',password});actors[who]=await actorFromToken(cookies[who]);
+   return token;
+ };
+ for(const who of ['manager','alex','blair','casey']){
+   const token=await activate(who,who==='manager'?managerInvite:await invitePerson(who));
+   await fail(()=>redeem({token,kind:'invite',password}),'TOKEN_INVALID_OR_EXPIRED');
  }
+ const expired=await invitePerson('drew');
+ const expiredToken=new URL(expired.syntheticLink!,'http://local').searchParams.get('token')!;
+ await db.update(schema.tokens).set({expires:new Date(0)}).where(eq(schema.tokens.hash,digest(expiredToken)));
+ await fail(()=>redeem({token:expiredToken,kind:'invite',password}),'TOKEN_INVALID_OR_EXPIRED');
+
+ const admissionKey=digest('global-redeem');
+ const admission={count:99,expires:new Date(dateNow()+900000)};
+ await db.insert(schema.throttles).values({key:admissionKey,...admission})
+   .onConflictDoUpdate({target:schema.throttles.key,set:admission});
+ const throttleKeys=async()=>(await db.select({key:schema.throttles.key}).from(schema.throttles)).map(row=>row.key).sort();
+ const keysBefore=await throttleKeys();
+ await fail(()=>redeem({token:'unknown-invite',kind:'invite',password}),'TOKEN_INVALID_OR_EXPIRED');
+ await fail(()=>redeem({token:'unknown-reset',kind:'reset',password}),'RATE_LIMITED');
+ await fail(()=>redeem({token:'another-unknown-invite',kind:'invite',password}),'RATE_LIMITED');
+ assert.deepEqual(await throttleKeys(),keysBefore);
+
+ const drewToken=await activate('drew',await invitePerson('drew'));
  const alex=actors.alex,manager=actors.manager;
  await fail(()=>login({company,email:person('alex').email,role:'manager',password}),'INVALID_CREDENTIALS');
  const throttledLogin=async(email:string)=>authRoute(req('/api/auth/login',undefined,{company,email,password:'wrong-password'}),{params:Promise.resolve({action:'login'})});
@@ -86,6 +110,9 @@ async function main(){
  const csrfRejected=await postWorkspace(new NextRequest('http://127.0.0.1:3000/api/workspace',{method:'POST',body:JSON.stringify({command:'reminders'}),headers:{cookie:`lattice_session=${hrCookie}`}}));assert.equal(csrfRejected.status,403);
  const reset=await recover({company,email:person('alex').email});const resetToken=new URL(reset.syntheticLink!,'http://local').searchParams.get('token')!;
  cookies.alex=await redeem({token:resetToken,kind:'reset',password});actors.alex=await actorFromToken(cookies.alex);
+ // Leave one unresolved attempt for the one-use assertion after both live redemptions.
+ await db.update(schema.throttles).set({count:99}).where(eq(schema.throttles.key,admissionKey));
+ await fail(()=>redeem({token:drewToken,kind:'invite',password}),'TOKEN_INVALID_OR_EXPIRED');
  assert.equal((await getWorkspace(req('/api/workspace',cookies.manager))).status,200);assert.equal((await getWorkspace(req('/api/workspace',cookies.alex))).status,200);
  assert.deepEqual(await recover({company,email:'absent@workflow.test'}),{ok:true});
  const expiredSession=await newSession(db as unknown as Database,{companyId:company,personId:hr.personId},0);await db.update(schema.sessions).set({expires:new Date(0)}).where(eq(schema.sessions.hash,digest(expiredSession)));assert.equal((await getWorkspace(req('/api/workspace',expiredSession))).status,401);
@@ -232,18 +259,8 @@ async function main(){
  assert.equal((await jobs(job(process.env.SCHEDULER_SECRET!))).status,403);
  delete process.env.NEANDER_EMAIL_FROM;
 
- const admissionKey=digest('global-redeem');
  const expiredThrottleKey=digest('expired-throttle-fixture');
- const admission={count:99,expires:new Date(dateNow()+900000)};
- await db.insert(schema.throttles).values({key:admissionKey,...admission})
-   .onConflictDoUpdate({target:schema.throttles.key,set:admission});
  await db.insert(schema.throttles).values({key:expiredThrottleKey,count:1,expires:new Date(0)});
- const throttleKeys=async()=>(await db.select({key:schema.throttles.key}).from(schema.throttles)).map(row=>row.key).sort();
- const keysBefore=await throttleKeys();
- await fail(()=>redeem({token:'unknown-invite',kind:'invite',password}),'TOKEN_INVALID_OR_EXPIRED');
- await fail(()=>redeem({token:'unknown-reset',kind:'reset',password}),'RATE_LIMITED');
- await fail(()=>redeem({token:'another-unknown-invite',kind:'invite',password}),'RATE_LIMITED');
- assert.deepEqual(await throttleKeys(),keysBefore);
 
  assert.equal((await jobs(job(outboxProof()!))).status,200);
  const activeKeys=await throttleKeys();

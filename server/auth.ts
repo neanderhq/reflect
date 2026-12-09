@@ -60,10 +60,15 @@ export async function recover(input:Record<string,unknown>) {
 }
 export async function redeem(input:Record<string,unknown>) {
  const value=text(input.token,100),kind=text(input.kind,20);requireThat(kind==='invite'||kind==='reset');
- await throttle('global-redeem',100);
  const hash=digest(value);
  const [token]=await getDb().select().from(tokens).where(and(eq(tokens.hash,hash),eq(tokens.kind,kind),gt(tokens.expires,new Date())));
- if(token)await throttle('redeem:'+hash,5);
+ // Reserve a separate admission quota for requests that resolve to live grants.
+ if(token){
+   await throttle('global-redeem-live',100);
+   await throttle('redeem:'+hash,5);
+ }else{
+   await throttle('global-redeem',100);
+ }
  const password=validatePassword(input.password);
  requireThat(token,'TOKEN_INVALID_OR_EXPIRED',400);
  return transaction(token.companyId,async(s,db)=>{const consumed=await db.delete(tokens).where(and(eq(tokens.hash,token.hash),gt(tokens.expires,new Date()))).returning();requireThat(consumed.length,'TOKEN_INVALID_OR_EXPIRED',400);const p=member(s,token.personId);p.managedUid=kind==='reset'?await recoverIdentity(p.email,password,p.managedUid):await claimIdentity(p.email,password);p.passwordHash='';p.authVersion++;await db.delete(sessions).where(and(eq(sessions.companyId,token.companyId),eq(sessions.personId,p.id)));audit(s,p,'password.changed',p.id);for(const n of s.notices.filter(n=>n.recipientId===p.id&&(n.kind==='invite'||n.kind==='reset')))n.status='stale';return newSession(db,{companyId:token.companyId,personId:p.id},p.authVersion);});
