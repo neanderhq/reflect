@@ -12,7 +12,12 @@ const recoveryCollections = [
 // Password hashes, sessions and invite/reset tokens are never exported.
 export function buildExport(state:State,company:{id:string;name:string}):CompanyExport{
  const data:Record<string,unknown[]>={};
- for(const key of recoveryCollections){const rows=structuredClone(state[key]) as unknown[];data[key]=key==='people'?(rows as {passwordHash?:string;managedUid?:string}[]).map(({passwordHash:_hash,managedUid:_uid,...person})=>person):rows;}
+ for(const key of recoveryCollections){
+  if(key==='people') data[key]=structuredClone(state.people).map(({passwordHash:_hash,managedUid:_uid,...person})=>person);
+  else if(key==='assignments') data[key]=structuredClone(state.assignments.map(assignment=>
+   assignment.status==='submitted'?assignment:{...assignment,answers:{}}));
+  else data[key]=structuredClone(state[key]);
+ }
  return {format:exportFormat,version:1,exportedAt:new Date().toISOString(),company,counts:Object.fromEntries(Object.entries(data).map(([k,v])=>[k,v.length])),data};
 }
 // Restores into a database that does not contain the company yet. Restored people have no password and must use "Forgot password".
