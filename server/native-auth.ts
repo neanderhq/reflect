@@ -31,18 +31,18 @@ export function identities(): IdentityService {
   const tenantId = process.env.NEANDER_AUTH_TENANT_ID!;
   const app = getApps().find(app => app.name === 'reflect') ?? initializeApp({ projectId }, 'reflect');
   const auth = getAuth(app).tenantManager().authForTenant(tenantId);
+  const emulator = process.env.FIREBASE_AUTH_EMULATOR_HOST;
+  const endpoint = emulator ? `http://${emulator}/identitytoolkit.googleapis.com` : 'https://identitytoolkit.googleapis.com';
+  const apiKey = encodeURIComponent(process.env.NEANDER_AUTH_API_KEY!);
+  const passwordRequest = (operation: 'signInWithPassword' | 'signUp', address: string, password: string) =>
+    fetch(`${endpoint}/v1/accounts:${operation}?key=${apiKey}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: address, password, tenantId, returnSecureToken: true }),
+      signal: AbortSignal.timeout(8000), redirect: 'error',
+    });
   return {
     async authenticate(address, password) {
-      const emulator = process.env.FIREBASE_AUTH_EMULATOR_HOST;
-      const origin = emulator ? `http://${emulator}/identitytoolkit.googleapis.com` : 'https://identitytoolkit.googleapis.com';
-      const url = new URL('/v1/accounts:signInWithPassword', origin + '/');
-      if (emulator) url.pathname = '/identitytoolkit.googleapis.com' + url.pathname;
-      url.searchParams.set('key', process.env.NEANDER_AUTH_API_KEY!);
-      const response = await fetch(url, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: address, password, tenantId, returnSecureToken: true }),
-        signal: AbortSignal.timeout(8000), redirect: 'error',
-      });
+      const response = await passwordRequest('signInWithPassword', address, password);
       const result = await response.json();
       if (!response.ok) {
         const message = String(result.error?.message ?? '');
@@ -61,7 +61,15 @@ export function identities(): IdentityService {
     },
     find: address => optional(() => auth.getUserByEmail(address)),
     account: uid => optional(() => auth.getUser(uid)),
-    async create(address,password) { return auth.createUser({ email: address, password }); },
+    async create(address,password) {
+      const response = await passwordRequest('signUp', address, password);
+      const result = await response.json();
+      if (!response.ok && String(result.error?.message ?? '').split(' : ')[0] === 'EMAIL_EXISTS') {
+        throw Object.assign(new Error('Account exists'), { code: 'auth/email-already-exists' });
+      }
+      requireThat(response.ok && typeof result.localId === 'string', 'MANAGED_SIGN_IN_UNAVAILABLE', 503);
+      return { uid: result.localId };
+    },
     async changePassword(uid,password) { await auth.updateUser(uid,{password}); },
   };
 }
