@@ -226,6 +226,23 @@ async function main(){
    assert.equal(command.input.Content?.Simple?.Body?.Html?.Data,sample.html);
    return {MessageId:'fixture-message'};
  }).send(sample);
+ // Both new and existing demo seed addresses are login IDs, not deliverable mailboxes.
+ const destinations: string[][] = [];
+ const provider = configuredMail(async command => {
+   destinations.push(command.input.Destination?.ToAddresses ?? []);
+   return {MessageId:'fixture-message'};
+ });
+ for (const to of ['casey@reflect.test', 'CASEY@REFLECT.TEST', 'casey@lattice.test', 'CASEY@LATTICE.TEST', 'casey@reflect.test.example.com', 'casey@lattice.test.example.com']) {
+   await provider.send({...sample, to});
+ }
+ assert.deepEqual(destinations, [
+   ['success@simulator.amazonses.com'],
+   ['success@simulator.amazonses.com'],
+   ['success@simulator.amazonses.com'],
+   ['success@simulator.amazonses.com'],
+   ['casey@reflect.test.example.com'],
+   ['casey@lattice.test.example.com'],
+ ]);
  const errorStatus=(status:number)=>async()=>{throw Object.assign(new Error('SES fixture response'),{$metadata:{httpStatusCode:status}});};
  for (const [http,diagnostic] of [[429,'DELIVERY_REJECTED'],[403,'DELIVERY_DENIED'],[500,'DELIVERY_UNCERTAIN']] as const) {
    await assert.rejects(configuredMail(errorStatus(http)).send(sample),new RegExp(diagnostic));
