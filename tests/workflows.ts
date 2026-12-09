@@ -141,6 +141,8 @@ async function main(){
  let live=(await state()).cycles[0];await command(hr,'cycle.update',{id:cycle.id,revision:live.revision,minGroup:4});const suppressed=await (await getExport(req(`/api/export?cycle=${cycle.id}&team=Product&type=self`,cookies.manager))).json();assert.equal(suppressed[0].average,null);
  for(const format of ['csv','pdf']){const res=await getExport(req(`/api/export?cycle=${cycle.id}&team=Product&type=self&format=${format}`,cookies.manager));const text=format==='pdf'?await pdfText(new Uint8Array(await res.arrayBuffer())):await res.text();assert.ok(text.includes('Suppressed'));assert.ok(!text.includes('Average: 3 / 5'));}
  live=(await state()).cycles[0];const policy=structuredClone(live.policy);policy.self.include=false;
+ policy.peer.include=true;
+ policy.peer.disclose=false;
  await command(hr,'cycle.update',{id:cycle.id,revision:live.revision,minGroup:3,policy});
  for(const cookie of [cookies.manager,hrCookie]){
  assert.deepEqual(await (await getExport(req(`/api/export?cycle=${cycle.id}&type=self`,cookie))).json(),[]);
@@ -148,6 +150,11 @@ async function main(){
  const records=parse(await (await getExport(req(`/api/export?cycle=${cycle.id}&type=self&format=csv`,cookie))).text(),{columns:true});assert.equal(records.length,0);
  }
  const managerData=await snapshot(cookies.manager);assert.ok(managerData.feedback.every((f:any)=>f.feedback.filter((x:any)=>x.type==='peer'||x.type==='upward').every((x:any)=>!('authorName' in x))));
+ const approvedNomination={...nomination,status:'approved'};
+ assert.deepEqual(managerData.nominations.find((item:typeof nomination)=>item.id===nomination.id),approvedNomination);
+ const managerFeedback=managerData.feedback.find((item:Pick<Packet,'cycleId'|'subjectId'|'feedback'>)=>item.cycleId===cycle.id&&item.subjectId===person('alex').id) as Pick<Packet,'feedback'>|undefined;
+ assert.ok(managerFeedback);
+ assert.ok(!managerFeedback.feedback.some(f=>f.type==='peer'));
  assert.ok((await snapshot(cookies.alex)).summaries.length===0);assert.ok((await snapshot(cookies.alex)).packets.length===0);assert.equal((await snapshot(otherCookie)).assignments.length,0);
  await fail(async()=>command(foreign,'review.save',{id:a.id,revision:0,answers:{}}),'NOT_FOUND');
  assert.deepEqual(await (await getExport(req(`/api/export?cycle=${cycle.id}`,otherCookie))).json(),[]);
@@ -161,12 +168,21 @@ async function main(){
  await fail(async()=>command(hr,'release',{cycleId:cycle.id,subjectId:person('alex').id,revision:summary.revision,expectedVersion:0}),'RELEASE_NOT_DUE');
  clock=Date.parse((await state()).cycles[0].releaseDate)+1;
  await fail(async()=>command(actors.blair,'review.save',{id:(await state()).assignments.find(a=>a.authorId===person('blair').id)!.id,revision:1,answers:{}}),'PHASE_DEADLINE_PASSED');
- const packet=await command<Packet>(hr,'release',{cycleId:cycle.id,subjectId:person('alex').id,revision:summary.revision,expectedVersion:0});assert.equal(packet.version,1);assert.ok(!packet.feedback.some(f=>f.type==='self'));assert.ok(packet.feedback.filter(f=>f.type==='peer').every(f=>!f.authorName));
+ const packet=await command<Packet>(hr,'release',{cycleId:cycle.id,subjectId:person('alex').id,revision:summary.revision,expectedVersion:0});assert.equal(packet.version,1);assert.ok(!packet.feedback.some(f=>f.type==='self'));
+ const peerFeedback=packet.feedback.filter(f=>f.type==='peer');
+ assert.equal(peerFeedback.length,1);
+ const [releasedPeer]=peerFeedback;
+ assert.ok(releasedPeer);
+ assert.ok(!('authorName' in releasedPeer));
+ assert.ok(releasedPeer.answers.some(answer=>answer.value==='Submitted peer example'));
  const recipientView=await snapshot(cookies.alex);
- assert.deepEqual(recipientView.nominations,[{...nomination,status:'approved'}]);
+ assert.deepEqual(recipientView.nominations,[approvedNomination]);
  const releasedPacket:Packet|undefined=recipientView.packets.find((item:Packet)=>item.id===packet.id);
  assert.ok(releasedPacket);
  assert.ok(!releasedPacket.feedback.some(f=>f.type==='peer'));
+ const managerReleasedPacket:Packet|undefined=(await snapshot(cookies.manager)).packets.find((item:Packet)=>item.id===packet.id);
+ assert.ok(managerReleasedPacket);
+ assert.ok(!managerReleasedPacket.feedback.some(f=>f.type==='peer'));
  const hrView=await snapshot(hrCookie);
  const hrPeer=hrView.submittedFeedback.find((item:Assignment)=>item.cycleId===cycle.id&&item.subjectId===packet.subjectId&&item.type==='peer');
  assert.equal(hrPeer?.authorId,person('blair').id);
