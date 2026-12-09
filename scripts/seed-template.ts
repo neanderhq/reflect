@@ -19,6 +19,7 @@ export async function seedTemplate(databaseUrl = process.env.DATABASE_URL, passw
         .onConflictDoNothing().returning();
       if (!inserted.length) return { created: false };
       const state = syntheticState(await passwordHash(password));
+      // These stable sign-in IDs are routed to the SES simulator, not emailed directly.
       for (const person of state.people) person.email = `${person.id}@reflect.test`;
       // Do not seed queued email or inherit the delivered application's provider accounts.
       state.notices = [];

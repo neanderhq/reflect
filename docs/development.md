@@ -36,3 +36,15 @@ This existing repository remains public under its current MIT license. New clien
 projects created from the private starter stay private through delivery review;
 their publication is a separate owner decision. Commercial scope, prices and
 freelancer negotiations belong outside source repositories.
+
+## Interface design
+
+Reflect is on the shadcn foundation (`shadcn@1.0.0`) with no recorded design
+framework, so it uses the stock shadcn/ui fallback: the official neutral theme
+(upstream `4aaea19d`), the system font at 16px, Lucide icons and default
+component variants. Its main job is running performance reviews for HR,
+managers and employees. No catalog framework covers that job. Attio was the closest
+alternative and was not chosen, because records management is not the main job.
+`app/globals.css` is foundation-owned. The stock tokens override it in
+`app/style.css`. Status uses text and stock badges, not success or warning colors.
+There are no approved exceptions.
