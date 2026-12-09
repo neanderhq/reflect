@@ -139,7 +139,14 @@ try {
   assert.equal(exactRequest.headers.has('content-length'),false);
   assert.deepEqual(await parseBody(exactRequest),{text:reviewText});
 
-  const chunks=[Buffer.from('{"command":"review.save"}'.padEnd(250000)),Uint8Array.of(32),Uint8Array.of(32)];
+  const multibyteText=character.repeat(16);
+  const mutation={command:'review.save',text:multibyteText};
+  const padding=250001-Buffer.byteLength(JSON.stringify(mutation));
+  const oversizedJson=JSON.stringify({...mutation,text:multibyteText+'x'.repeat(padding)})+' ';
+  const oversizedBody=Buffer.from(oversizedJson);
+  assert.equal(oversizedBody.byteLength,250002);
+  assert.ok(oversizedJson.length<250000);
+  const chunks=[oversizedBody.subarray(0,250000),oversizedBody.subarray(250000,250001),oversizedBody.subarray(250001)];
   let consumed=0,cancelled=false;
   const stream=new ReadableStream<Uint8Array>({
     pull(controller){
