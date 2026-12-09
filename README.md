@@ -35,7 +35,7 @@ Sign in on a Neander preview or published app. The local commands above prepare 
 | Manager | `manager@reflect.test` |
 | Employee | `alex@reflect.test` |
 
-The local example password is `Reflect-demo-2026!`, configured by `DEMO_PASSWORD`. In Neander, `DEMO_PASSWORD` is generated per deployment; the project owner uses that deployment's configured value. These are fictional `.test` accounts. Use your own accounts/passwords before storing real employee data.
+The local example password is `Reflect-demo-2026!`, configured by `DEMO_PASSWORD`. In Neander, `DEMO_PASSWORD` is generated per deployment; the project owner uses that deployment's configured value. These are fictional `.test` sign-in accounts. When SES is enabled, notifications addressed to `@reflect.test` go to the SES success simulator rather than to a real inbox. This also applies to existing seeded users. Use your own accounts/passwords before storing real employee data.
 
 Try Overview → Cycles, open Autumn growth reviews, review People, or sign in as Alex to inspect a private draft and released review history. Re-running `pnpm db:seed` preserves the entire existing sample workspace, including edited records and passwords. It does not import any delivered production workspace data.
 
