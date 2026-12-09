@@ -74,7 +74,7 @@ export default function Login() {
   return <main className="login-shell">
     <div className="brand"><span className="brand-symbol"><Layers3 size={24}/></span> Reflect</div>
     <Card>
-      <CardHeader><CardTitle><h1 ref={title} tabIndex={-1} className="text-xl">{headings[mode]}</h1></CardTitle>
+      <CardHeader><CardTitle><h1 ref={title} tabIndex={-1} className="text-2xl font-semibold tracking-tight">{headings[mode]}</h1></CardTitle>
         {mode==='setup'&&<p className="text-sm text-muted-foreground">Use the setup key from your Neander project owner to become the first HR administrator.</p>}
         {mode==='redeem'&&<p className="text-sm text-muted-foreground">{link.kind==='invite'?'Set your password to join your Reflect workspace.':'Choose a new password for your Reflect account.'}</p>}</CardHeader>
       <CardContent>
