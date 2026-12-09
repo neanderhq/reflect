@@ -19,7 +19,11 @@ export const disabledMail:MailProvider={enabled:false,send:async()=>{throw new E
 type SendEmail = (command: SendEmailCommand) => Promise<{ MessageId?: string }>;
 let ses: SESv2Client | undefined;
 const SES_SUCCESS_SIMULATOR = 'success@simulator.amazonses.com';
-const isDemoRecipient = (address: string) => address.trim().toLowerCase().endsWith('@reflect.test');
+const DEMO_RECIPIENT_DOMAINS = ['@reflect.test', '@lattice.test'];
+const isDemoRecipient = (address: string) => {
+ const normalized = address.trim().toLowerCase();
+ return DEMO_RECIPIENT_DOMAINS.some(domain => normalized.endsWith(domain));
+};
 
 export function configuredMail(send?: SendEmail): MailProvider {
  if (!mailConfigured()) return disabledMail;
