@@ -149,6 +149,15 @@ async function main(){
  assert.equal(authorAssignments.find(x=>x.id===draft.id)?.answers[draft.questions[0].id],draftAnswer);
  console.log('PASS 2–3: all four review types, approval, idempotent assignments, template snapshots, validation, draft privacy, submit lock, audited reopen and concurrent saves');
 
+ const deadlineState=await state();
+ const deadlineDraft=deadlineState.assignments.find(x=>x.id===draft.id);
+ assert.ok(deadlineDraft);
+ assert.equal(deadlineDraft.status,'draft');
+ const beforeDeadlineCheck=clock;
+ clock=Date.parse(deadlineState.cycles.find(x=>x.id===cycle.id)!.reviewDue)+1;
+ await fail(()=>command(actors.blair,'review.save',{id:deadlineDraft.id,revision:deadlineDraft.revision,answers:deadlineDraft.answers}),'PHASE_DEADLINE_PASSED');
+ clock=beforeDeadlineCheck;
+
  for(const assignment of (await state()).assignments.filter(x=>x.status==='draft')){
  const who=Object.keys(actors).find(k=>actors[k].personId===assignment.authorId)!;
  const values:Record<string,string|number>={[assignment.questions[0].id]:`Submitted ${assignment.type} example`};
@@ -185,7 +194,6 @@ async function main(){
  assert.ok(!JSON.stringify(await snapshot(cookies.alex)).includes('PRIVATE_MANAGER_SUMMARY'));
  await fail(async()=>command(hr,'release',{cycleId:cycle.id,subjectId:person('alex').id,revision:summary.revision,expectedVersion:0}),'RELEASE_NOT_DUE');
  clock=Date.parse((await state()).cycles[0].releaseDate)+1;
- await fail(async()=>command(actors.blair,'review.save',{id:(await state()).assignments.find(a=>a.authorId===person('blair').id)!.id,revision:1,answers:{}}),'PHASE_DEADLINE_PASSED');
  const packet=await command<Packet>(hr,'release',{cycleId:cycle.id,subjectId:person('alex').id,revision:summary.revision,expectedVersion:0});assert.equal(packet.version,1);assert.ok(!packet.feedback.some(f=>f.type==='self'));assert.ok(packet.feedback.filter(f=>f.type==='peer').every(f=>!f.authorName));
  await command(actors.alex,'acknowledge',{id:packet.id});await command(actors.alex,'acknowledge',{id:packet.id});assert.equal((await state()).acknowledgments.length,1);
  await fail(async()=>command(hr,'release',{cycleId:cycle.id,subjectId:person('alex').id,revision:summary.revision,expectedVersion:0}),'PACKET_VERSION_CONFLICT');
