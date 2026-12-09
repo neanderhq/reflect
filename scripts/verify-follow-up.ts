@@ -52,7 +52,7 @@ export async function verifyFollowUp(browser: Browser, origin: string, password:
   const openAdviceWithKeyboard = async (page: Page) => {
     const navigation = page.getByRole('navigation', { name: 'Main navigation' });
     const advice = navigation.getByRole('button', { name: /^Advice/ });
-    await navigation.getByRole('button', { name: 'Development Actions' }).focus();
+    await navigation.getByRole('button', { name: 'Development actions' }).focus();
     await page.keyboard.press('Tab');
     await expect(advice).toBeFocused();
     await page.keyboard.press('Enter');
@@ -100,13 +100,13 @@ export async function verifyFollowUp(browser: Browser, origin: string, password:
     await expect(action).toBeHidden();
     await expect(update).toBeFocused();
     await alex.reload();
-    await expect(alex.getByText('complete', { exact: true })).toBeVisible();
+    await expect(alex.getByText('Complete', { exact: true })).toBeVisible();
     await alex.getByRole('link', { name: /View source packet · v1/ }).click();
     await expect(alex.getByText(/Immutable version 1/)).toBeVisible();
     await expect(alex.getByText('Alex delivered clear, thoughtful work.')).toBeVisible();
 
     await signIn(hrDesktop, origin, 'hr@reflect.test', password);
-    await openView(hrDesktop, 'Development Actions', 'Development actions');
+    await openView(hrDesktop, 'Development actions', 'Development actions');
     await expect(hrDesktop.getByText('Lead clearer check-ins', { exact: true })).toBeVisible();
     await expect(hrDesktop.getByRole('button', { name: 'Edit goal' })).toHaveCount(0);
     await shot(hrDesktop, 'desktop-development-goal');
