@@ -18,15 +18,20 @@ export class DeliveryError extends Error {
 export const disabledMail:MailProvider={enabled:false,send:async()=>{throw new Error(notConfigured);}};
 type SendEmail = (command: SendEmailCommand) => Promise<{ MessageId?: string }>;
 let ses: SESv2Client | undefined;
+const SES_SUCCESS_SIMULATOR = 'success@simulator.amazonses.com';
+const isDemoRecipient = (address: string) => address.trim().toLowerCase().endsWith('@reflect.test');
 
 export function configuredMail(send?: SendEmail): MailProvider {
  if (!mailConfigured()) return disabledMail;
  const from = process.env.NEANDER_EMAIL_FROM!;
  const configuration = process.env.AWS_SES_CONFIGURATION_SET!;
  return {enabled:true, async send(mail) {
+   // Demo addresses are stable sign-in IDs, including on already-seeded deployments.
+   // Use the SES success simulator only at the delivery boundary so none of them bounce.
+   const to = isDemoRecipient(mail.to) ? SES_SUCCESS_SIMULATOR : mail.to;
    const command = new SendEmailCommand({
      FromEmailAddress:from, ConfigurationSetName:configuration,
-     Destination:{ToAddresses:[mail.to]},
+     Destination:{ToAddresses:[to]},
      Content:{Simple:{
        Subject:{Data:mail.subject,Charset:'UTF-8'},
        Body:{Text:{Data:mail.text,Charset:'UTF-8'},Html:{Data:mail.html,Charset:'UTF-8'}},
@@ -67,7 +72,7 @@ export async function runOutbox(provider:MailProvider=disabledMail) {
  const emailFormat = n.emailFormat ?? (n.attempts === 0 ? 2 : 1);
  if (emailFormat === 2) n.emailFormat = emailFormat;
  n.attempts++;
- try {const m=renderEmail({kind:n.kind,url:`${appOrigin()}${href}`,company:tenant.name,format:emailFormat});await provider.send({to:p.email,subject:m.subject,text:m.text,html:m.html,idempotencyKey:`${tenant.id}:${n.key}`});n.status='sent';n.diagnostic='accepted by provider';}
+ try {const m=renderEmail({kind:n.kind,url:`${appOrigin()}${href}`,company:tenant.name,format:emailFormat});await provider.send({to:p.email,subject:m.subject,text:m.text,html:m.html,idempotencyKey:`${tenant.id}:${n.key}`});n.status='sent';n.diagnostic=isDemoRecipient(p.email)?'accepted by SES test simulator':'accepted by provider';}
  catch(error){n.status='failed';n.diagnostic=error instanceof DeliveryError?error.message:'DELIVERY_UNCERTAIN';n.nextAttempt=new Date(Date.now()+Math.min(3600000,30000*2**n.attempts)).toISOString();}delete n.claim;processed++;});
  }
  }return{processed};
