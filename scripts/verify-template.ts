@@ -95,7 +95,7 @@ async function main() {
     await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'People', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'People', exact: true })).toBeVisible();
     if (capture) await page.screenshot({ path: join(capture, 'screenshots/people.png') });
-    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: /^My Reviews/ }).click();
+    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: /^My reviews/ }).click();
     await expect(page.getByRole('heading', { name: 'Reviews', exact: true })).toBeVisible();
     if (capture) await page.screenshot({ path: join(capture, 'screenshots/reviews.png') });
     const action = before.actions[0];

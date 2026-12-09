@@ -12,9 +12,18 @@ import { csrf, sessionResponse } from '../server/http';
 import { seal, unseal } from '../server/session';
 import { NextRequest } from 'next/server';
 async function main(){
- for(const path of [null, '//attacker.test', '/\t/attacker.test', '/\n/attacker.test', '/\\attacker.test', 'https://attacker.test', 'javascript:alert(1)']) assert.equal(safeRedirect(path,'https://reflect.test'),'/');
- assert.equal(safeRedirect('/?view=reviews#open','https://reflect.test'),'/?view=reviews#open');
- assert.equal(safeRedirect('/cycles/../reviews?draft=1','https://reflect.test'),'/reviews?draft=1');
+ const origin = 'https://reflect.test';
+ for (const [target, expected] of [
+  ...[null, '//attacker.test', '/\t/attacker.test', '/\n/attacker.test', '/\\attacker.test', 'https://attacker.test', 'javascript:alert(1)',
+   '//reflect.test//reviews/..', '//reflect.test///'].map(target => [target, '/'] as const),
+  ['/reviews/..//', '/'],
+  ['/?view=reviews#open', '/?view=reviews#open'],
+  ['/cycles/../reviews?draft=1', '/reviews?draft=1'],
+ ] as const) {
+  const result = safeRedirect(target, origin);
+  assert.equal(new URL(result, origin).origin, origin);
+  assert.equal(result, expected);
+ }
  const saved={...process.env};
  try{
   process.env.APP_ORIGIN='example.com/';process.env.AUTH_TOKEN_KEY='a'.repeat(24);process.env.HR_SETUP_KEY='h'.repeat(32);process.env.SCHEDULER_SECRET='s'.repeat(24);
