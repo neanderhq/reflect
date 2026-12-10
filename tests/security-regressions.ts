@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, writeFile, cp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
+import { mock } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
@@ -12,6 +13,8 @@ import { emptyState, reviewTypes, type Person, type Cycle } from '../server/mode
 import { generate, enqueue } from '../server/service';
 import { workspace } from '../server/policy';
 import { passwordHash, verifyPassword, newSession } from '../server/session';
+import { body as parseBody } from '../server/http';
+import { useIdentityFixture } from './support/identity';
 import { GET as getWorkspace, POST as postWorkspace } from '../app/api/workspace/route';
 import { GET as getExport } from '../app/api/export/route';
 
@@ -105,6 +108,90 @@ try {
     return new NextRequest(`http://127.0.0.1:3000${path}`,{method:input?'POST':'GET',headers:{...(cookie?{cookie:`lattice_session=${cookie}`} : {}),origin:'http://127.0.0.1:3000','x-lattice-request':'1',...(input?{'content-type':'application/json'}:{})},...(input?{body:JSON.stringify(input)}:{})});
   }
   assert.equal((await getWorkspace(request('/api/workspace'))).status,401);
+  for(const cookie of [undefined,'invalid-session']){
+    let pulls=0;
+    const unreadBody=new ReadableStream<Uint8Array>({
+      pull(controller){
+        pulls++;
+        controller.enqueue(Buffer.from('[]'));
+        controller.close();
+      },
+    },{highWaterMark:0});
+    const unreadInit={method:'POST',headers:request('/api/workspace',cookie,[]).headers,body:unreadBody,duplex:'half' as const};
+    const unreadRequest=new NextRequest('http://127.0.0.1:3000/api/workspace',unreadInit);
+    assert.equal((await postWorkspace(unreadRequest)).status,401);
+    assert.equal(pulls,0,'Workspace POST must validate the session before reading the request body');
+  }
+
+  const identities=useIdentityFixture();
+  const managedHr={uid:'managed-hr-fixture',email:hr.email,password:'unused-synthetic-password',disabled:false};
+  identities.set(hr.email,managedHr);
+  const managed=structuredClone(migrated);
+  managed.people.find(p=>p.id===hr.id)!.managedUid=managedHr.uid;
+  await persistState(db,company,migrated,managed);
+  const hrCookie=await newSession(db,{companyId:company,personId:hr.id},hr.authVersion);
+  const draft={command:'template',name:'Fixture template',role:'all',type:'self',questions:[{text:'Example',kind:'written',required:false}]};
+  const pendingBody=new ReadableStream<Uint8Array>({
+    pull(controller){
+      managedHr.disabled=true;
+      controller.enqueue(Buffer.from(JSON.stringify(draft)));
+      controller.close();
+    },
+  },{highWaterMark:0});
+  const pendingInit={method:'POST',headers:request('/api/workspace',hrCookie,draft).headers,body:pendingBody,duplex:'half' as const};
+  const lateRevocation=new NextRequest('http://127.0.0.1:3000/api/workspace',pendingInit);
+  const revoked=await postWorkspace(lateRevocation);
+  assert.equal(revoked.status,401);
+  assert.deepEqual(await revoked.json(),{error:'SESSION_REVOKED'});
+  assert.deepEqual((await loadState(db,company)).templates,managed.templates);
+  managedHr.disabled=false;
+  assert.equal((await postWorkspace(request('/api/workspace',hrCookie,draft))).status,200);
+
+  const character='é';
+  const reviewText=character+'x'.repeat(250000-Buffer.byteLength(JSON.stringify({text:character})));
+  const exactBody=Buffer.from(JSON.stringify({text:reviewText}));
+  assert.equal(exactBody.byteLength,250000);
+  const split=exactBody.indexOf(Buffer.from(character))+1;
+  const exactStream=new ReadableStream<Uint8Array>({
+    start(controller){
+      controller.enqueue(exactBody.subarray(0,split));
+      controller.enqueue(exactBody.subarray(split));
+      controller.close();
+    },
+  });
+  const exactInit={method:'POST',headers:request('/api/workspace',employeeCookie,{}).headers,body:exactStream,duplex:'half' as const};
+  const exactRequest=new NextRequest('http://127.0.0.1:3000/api/workspace',exactInit);
+  assert.equal(exactRequest.headers.has('content-length'),false);
+  assert.deepEqual(await parseBody(exactRequest),{text:reviewText});
+
+  const multibyteText=character.repeat(16);
+  const mutation={command:'review.save',text:multibyteText};
+  const padding=250001-Buffer.byteLength(JSON.stringify(mutation));
+  const oversizedJson=JSON.stringify({...mutation,text:multibyteText+'x'.repeat(padding)})+' ';
+  const oversizedBody=Buffer.from(oversizedJson);
+  assert.equal(oversizedBody.byteLength,250002);
+  assert.ok(oversizedJson.length<250000);
+  const chunks=[oversizedBody.subarray(0,250000),oversizedBody.subarray(250000,250001),oversizedBody.subarray(250001)];
+  let consumed=0,cancelled=false;
+  const stream=new ReadableStream<Uint8Array>({
+    pull(controller){
+      controller.enqueue(chunks[consumed++]);
+      if(consumed===chunks.length)controller.close();
+    },
+    cancel(){cancelled=true;},
+  },{highWaterMark:0});
+  const init={method:'POST',headers:request('/api/workspace',employeeCookie,{}).headers,body:stream,duplex:'half' as const};
+  const oversized=new NextRequest('http://127.0.0.1:3000/api/workspace',init);
+  assert.equal(oversized.headers.has('content-length'),false);
+  const transaction=mock.method(db,'transaction');
+  try{
+    const rejected=await postWorkspace(oversized);
+    assert.equal(rejected.status,413);
+    assert.deepEqual(await rejected.json(),{error:'BODY_TOO_LARGE'});
+    assert.equal(consumed,2);
+    assert.equal(cancelled,true);
+    assert.equal(transaction.mock.callCount(),0);
+  }finally{transaction.mock.restore();}
   const response=await getWorkspace(request('/api/workspace',employeeCookie));assert.equal(response.status,200);
   const payload=await response.json();assert.deepEqual(payload.people.map((p:{id:string})=>p.id),['employee']);
   assert.ok(!JSON.stringify(payload).includes('private-hash'));
