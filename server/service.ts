@@ -2,7 +2,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { parse } from 'csv-parse/sync';
 import { Actor, State, Person, Cycle, Assignment, Template, ReviewType, DevelopmentAction, DevelopmentGoal, Summary, Packet, reviewTypes, requireThat, text, id, email, AppError, Snapshot } from './model';
 import { transaction, Database } from './db';
-import { member, hr, cycle, canManage, actionAllowed, feedbackProjection, workspace, eligibleOwners, goalWritable, packetProjection } from './policy';
+import { member, hr, cycle, canManage, actionAllowed, feedbackProjection, workspace, eligibleOwners, goalWritable, packetProjection, omitsNominatedPeerFeedback } from './policy';
 import { checkSessionInTransaction } from './session';
 import { closeoutRows } from './closeout';
 import { resolveAdvice, sendAdvice } from './advice';
@@ -126,16 +126,19 @@ function saveAction(s:State,p:Person,input:Record<string,unknown>) {
  else s.actions.push(action);
  audit(s,p,'action.saved',action.id);
 }
-function publishPacket(state: State, actor: Person, cycle: Cycle, summary: Summary, version: number): Packet {
+function publishPacket(state: State, actor: Person, cycle: Cycle, summary: Summary, version: number, confirmPeerOmission: unknown): Packet {
  const {subjectId,text,originalRating,rating,calibrationReason}=summary;
+ const omitPeerFeedback=omitsNominatedPeerFeedback(state,cycle,subjectId);
+ requireThat(!omitPeerFeedback||confirmPeerOmission===true,'PEER_OMISSION_CONFIRMATION_REQUIRED',409);
  const packet={id:uid(),cycleId:cycle.id,subjectId,version,releasedAt:now(),summary:text,originalRating,rating,
-   calibrationReason,feedback:feedbackProjection(state,cycle,subjectId)};
+   calibrationReason,...(omitPeerFeedback?{peerFeedbackOmitted:true}:{}),
+   feedback:feedbackProjection(state,cycle,subjectId).filter(item=>!omitPeerFeedback||item.type!=='peer')};
  state.packets.push(packet);
  enqueue(state,subjectId,'release',`release:${packet.id}`,'/?view=history');
  audit(state,actor,'packet.released',packet.id);
  return packet;
 }
-function publishReadyPackets(state: State, actor: Person, cycle: Cycle, selection: unknown) {
+function publishReadyPackets(state: State, actor: Person, cycle: Cycle, selection: unknown, confirmPeerOmission: unknown) {
  requireThat(Array.isArray(selection)&&selection.length>0&&selection.length<=100,'INVALID_CLOSEOUT_SELECTION');
  const rows=new Map(closeoutRows(state,cycle,Date.now()).map(row=>[row.subjectId,row]));
  const seen=new Set<string>();
@@ -148,7 +151,7 @@ function publishReadyPackets(state: State, actor: Person, cycle: Cycle, selectio
    requireThat(row?.status==='ready'&&row.token===entry.token,'CLOSEOUT_CHANGED',409);
    return state.summaries.find(summary=>summary.cycleId===cycle.id&&summary.subjectId===subjectId)!;
  });
- return {released:summaries.map(summary=>publishPacket(state,actor,cycle,summary,1).id)};
+ return {released:summaries.map(summary=>publishPacket(state,actor,cycle,summary,1,confirmPeerOmission).id)};
 }
 export async function operation(actor:Actor,command:string,input:Record<string,unknown>) {
  return transaction(actor.companyId,async(s,db)=>{await checkSessionInTransaction(actor,db,s); const p=member(s,actor.personId);let result:unknown={ok:true};
@@ -177,15 +180,15 @@ export async function operation(actor:Actor,command:string,input:Record<string,u
  case 'summary': {const c=cycle(s,id(input.cycleId));open(c);const subjectId=id(input.subjectId);requireThat(c.roster.some(r=>r.id===subjectId)&&canManage(s,p,c,subjectId),'FORBIDDEN',403);let summary=s.summaries.find(x=>x.cycleId===c.id&&x.subjectId===subjectId);const content=text(input.text,10000);requireThat(content,'SUMMARY_REQUIRED');const score=rating(input.rating);
  if(summary){rev(summary,input.revision);requireThat(!summary.calibrationReason,'CALIBRATED_SUMMARY_LOCKED',409);summary.text=content;summary.originalRating=score;summary.rating=score;summary.revision++;}else {requireThat(input.revision===0,'REVISION_CONFLICT',409);summary={id:uid(),cycleId:c.id,subjectId,text:content,originalRating:score,rating:score,calibrationReason:'',revision:1};s.summaries.push(summary);}audit(s,p,'summary.saved',summary.id);result=summary;break;}
  case 'calibrate': {hr(p);const x=s.summaries.find(x=>x.id===input.id);requireThat(x,'NOT_FOUND',404);open(cycle(s,x.cycleId));rev(x,input.revision);const reason=text(input.reason,1000);requireThat(reason,'REASON_REQUIRED');const prior={rating:x.rating,originalRating:x.originalRating,reason:x.calibrationReason};x.rating=rating(input.rating);x.calibrationReason=reason;x.revision++;audit(s,p,'summary.calibrated',x.id,reason);s.audits.at(-1)!.before=prior;s.audits.at(-1)!.after={rating:x.rating,originalRating:x.originalRating,reason};break;}
- case 'release': {hr(p);const c=cycle(s,id(input.cycleId));open(c);requireThat(Date.now()>=Date.parse(c.releaseDate),'RELEASE_NOT_DUE',409);const subjectId=id(input.subjectId);const x=s.summaries.find(x=>x.cycleId===c.id&&x.subjectId===subjectId);requireThat(x,'SUMMARY_REQUIRED');rev(x,input.revision);requireThat(!s.assignments.some(a=>a.cycleId===c.id&&a.subjectId===subjectId&&a.status!=='submitted'),'REVIEWS_INCOMPLETE',409);
+ case 'release': {hr(p);const c=cycle(s,id(input.cycleId));open(c);rev(c,input.cycleRevision);requireThat(Date.now()>=Date.parse(c.releaseDate),'RELEASE_NOT_DUE',409);const subjectId=id(input.subjectId);const x=s.summaries.find(x=>x.cycleId===c.id&&x.subjectId===subjectId);requireThat(x,'SUMMARY_REQUIRED');rev(x,input.revision);requireThat(!s.assignments.some(a=>a.cycleId===c.id&&a.subjectId===subjectId&&a.status!=='submitted'),'REVIEWS_INCOMPLETE',409);
  const old=s.packets.filter(k=>k.cycleId===c.id&&k.subjectId===subjectId);requireThat(input.expectedVersion===old.length,'PACKET_VERSION_CONFLICT',409);
- result=publishPacket(s,p,c,x,old.length+1);break;}
+ result=publishPacket(s,p,c,x,old.length+1,input.confirmPeerOmission);break;}
  case 'cycle.closeout': {
   hr(p);
   const c=cycle(s,id(input.cycleId));
   return { status:c.status, rows:closeoutRows(s,c,Date.now()) };
  }
- case 'release.batch': {hr(p);result=publishReadyPackets(s,p,cycle(s,id(input.cycleId)),input.selection);break;}
+ case 'release.batch': {hr(p);result=publishReadyPackets(s,p,cycle(s,id(input.cycleId)),input.selection,input.confirmPeerOmission);break;}
  case 'acknowledge': {const packet=s.packets.find(x=>x.id===input.id&&x.subjectId===p.id);requireThat(packet,'NOT_FOUND',404);open(cycle(s,packet.cycleId));if(!s.acknowledgments.some(x=>x.packetId===packet.id)){s.acknowledgments.push({id:uid(),packetId:packet.id,subjectId:p.id,at:now()});audit(s,p,'packet.acknowledged',packet.id);}break;}
  case 'people.preview':case 'people.apply': {hr(p);const {errors,next}=validatePeople(s,parsePeople(input.csv));if(command==='people.preview')return {errors,directoryVersion:directoryVersion(s),rows:next.map(({passwordHash,managedUid,authVersion,...r})=>r)};requireThat(input.directoryVersion===directoryVersion(s),'REVISION_CONFLICT',409);requireThat(!errors.length,'CSV_VALIDATION_FAILED',422);for(const person of next){const old=s.people.find(p=>p.id===person.id);if(old&&JSON.stringify(old)!==JSON.stringify(person)){person.authVersion++;person.revision=(old.revision||0)+1;audit(s,p,'person.access_changed',person.id);}}
  s.people=next;stale(s);audit(s,p,'people.imported',p.id);break;}

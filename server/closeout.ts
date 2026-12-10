@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import type { Cycle, State } from './model';
+import { omitsNominatedPeerFeedback } from './policy';
 
 type BlockReason = 'inactive' | 'cycle_locked' | 'not_due' | 'summary_missing' | 'reviews_incomplete';
 type Row = { subjectId: string; name: string } & (
-  | { status: 'ready'; token: string }
+  | { status: 'ready'; token: string; omitPeerFeedback: boolean }
   | { status: 'blocked'; reason: BlockReason }
   | { status: 'released' | 'acknowledged'; version: number }
 );
@@ -49,6 +50,6 @@ export function closeoutRows(state: State, cycle: Cycle, now: number): Row[] {
     const token = createHash('sha256').update(JSON.stringify([
       cycle.id, cycle.revision, subjectId, person.authVersion, summary.id, summary.revision, versions,
     ])).digest('hex');
-    return { ...subject, status: 'ready', token };
+    return { ...subject, status: 'ready', token, omitPeerFeedback: omitsNominatedPeerFeedback(state,cycle,subjectId) };
   });
 }
