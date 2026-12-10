@@ -185,7 +185,11 @@ async function main(){
  assert.equal((await authRequest('setup',{},limitedClient)).status,429);
  const resetInput={company,email:person('alex').email};
  const recoveryHeaders=(client:string)=>req('/api/auth/recover',undefined,resetInput,client).headers;
- await fail(()=>recover(resetInput,recoveryHeaders(limitedClient)),'RATE_LIMITED');
+ assert.equal(await fallbackCount(fallbackBuckets[1])??0,0);
+ assert.ok((await fallbackCount(digest('recover:'+resetInput.company+':'+resetInput.email))??0)<4);
+ const limitedReset=await authRequest('recover',resetInput,limitedClient);
+ assert.equal(limitedReset.status,429);
+ assert.equal((await limitedReset.json()).error,'RATE_LIMITED');
  const otherLogin=await authRequest('login',otherCredentials,unrelatedClient);
  assert.equal(otherLogin.status,200);assert.ok(otherLogin.headers.get('set-cookie')?.includes('HttpOnly'));
  const reset=await recover(resetInput,recoveryHeaders(unrelatedClient));assert.ok(reset.syntheticLink);
