@@ -12,7 +12,7 @@ export interface Assignment extends Entity { cycleId: string; type: ReviewType; 
 export interface Nomination extends Entity { cycleId: string; subjectId: string; authorId: string; status: 'pending' | 'approved' | 'rejected' }
 export interface Summary extends Entity { cycleId: string; subjectId: string; text: string; originalRating: number; rating: number; calibrationReason: string; revision: number }
 export interface Feedback { type: ReviewType; authorName?: string; answers: { question: string; value: string | number }[] }
-export interface Packet extends Entity { cycleId: string; subjectId: string; version: number; releasedAt: string; summary: string; originalRating: number; rating: number; calibrationReason: string; feedback: Feedback[] }
+export interface Packet extends Entity { cycleId: string; subjectId: string; version: number; releasedAt: string; summary: string; originalRating: number; rating: number; calibrationReason: string; feedback: Feedback[]; peerFeedbackOmitted?: boolean }
 export interface Acknowledgment extends Entity { packetId: string; subjectId: string; at: string }
 export interface DevelopmentGoal extends Entity { subjectId: string; packetId: string; title: string; successMeasure: string; revision: number }
 export interface DevelopmentAction extends Entity { goalId?: string; subjectId: string; ownerId: string; title: string; notes: string; due: string; progress: 'planned' | 'in_progress' | 'complete'; revision: number }

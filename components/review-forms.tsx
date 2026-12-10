@@ -228,6 +228,7 @@ export function CycleSettings({ cycle, save }: { cycle: Cycle; save: Save }) {
     {reviewTypes.map(type => <fieldset key={type}><legend>{type}</legend>
       <label className="block"><input type="checkbox" name={type + '-include'} aria-label={`Include ${type} feedback in released results`} defaultChecked={cycle.policy[type].include}/> Include in released feedback</label>
       <label className="block"><input type="checkbox" name={type + '-disclose'} aria-label={`Show ${type} reviewer names`} defaultChecked={cycle.policy[type].disclose}/> Show reviewer name</label>
+      {type==='peer'&&<p className="text-sm text-muted-foreground">To include feedback from nominated peers, enable reviewer names. With names hidden, HR confirms omission when releasing results.</p>}
     </fieldset>)}
     <ErrorMessage text={state.error}/>
     <Button type="submit" disabled={state.pending}>Save cycle settings</Button>
