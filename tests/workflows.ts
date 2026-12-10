@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { NextRequest } from 'next/server';
 import { PDFDocument, PDFArray, PDFRawStream, decodePDFRawStream } from 'pdf-lib';
 import { parse } from 'csv-parse/sync';
@@ -112,11 +112,20 @@ async function main(){
  const throttleKeys=async()=>(await db.select({key:schema.throttles.key}).from(schema.throttles)).map(row=>row.key).sort();
  const keysBefore=await throttleKeys();
  await fail(()=>redeem({token:'unknown-invite',kind:'invite',password}),'TOKEN_INVALID_OR_EXPIRED');
- await fail(()=>redeem({token:'unknown-reset',kind:'reset',password}),'RATE_LIMITED');
- await fail(()=>redeem({token:'another-unknown-invite',kind:'invite',password}),'RATE_LIMITED');
+ const admissionRow=async()=>(await db.select({count:schema.throttles.count,tuple:sql<string>`ctid::text`})
+   .from(schema.throttles).where(eq(schema.throttles.key,admissionKey)))[0];
+ const saturated=await admissionRow();
+ assert.equal(saturated.count,100);
+ const limitedRequests=await Promise.all(['unknown-reset','another-unknown-invite'].map(token=>redeemThroughRoute(token)));
+ for(const response of limitedRequests){
+   assert.equal(response.status,429);
+   assert.equal((await response.json()).error,'RATE_LIMITED');
+ }
+ assert.deepEqual(await admissionRow(),saturated);
  assert.deepEqual(await throttleKeys(),keysBefore);
 
  const drewToken=await activate('drew',await invitePerson('drew'));
+ assert.deepEqual(await admissionRow(),saturated);
  const alex=actors.alex,manager=actors.manager;
  await fail(()=>login({company,email:person('alex').email,role:'manager',password}),'INVALID_CREDENTIALS');
  const throttledLogin=async(email:string)=>authRoute(req('/api/auth/login',undefined,{company,email,password:'wrong-password'}),{params:Promise.resolve({action:'login'})});
