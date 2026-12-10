@@ -179,7 +179,7 @@ export async function verifyCompanyLaunch(
     await press(desktop.getByRole('button',{name:'Set a password',exact:true}));
     await expect(desktop.getByRole('main').getByRole('alert')).toContainText('expired or was already used');
 
-    await view(recipient,/My Reviews/,'Reviews');
+    await view(recipient,/My reviews/,'Reviews');
     const self=recipient.getByRole('button',{name:/Your self reflection.*First Pine Workshop review/});
     await press(self);
     const selfForm=recipient.getByRole('dialog',{name:'Your self reflection'});
@@ -197,14 +197,14 @@ export async function verifyCompanyLaunch(
     await press(selfForm.getByRole('button',{name:'Submit review'}));
     await expect(selfForm).toBeHidden();
 
-    await view(colleague,/My Reviews/,'Reviews');
+    await view(colleague,/My reviews/,'Reviews');
     await press(colleague.getByRole('button',{name:/Avery Pines.*manager/}));
     const managerForm=colleague.getByRole('dialog',{name:/manager review/});
     await managerForm.getByRole('textbox').fill('Avery made the first handoff clear and easy to repeat.');
     await press(managerForm.getByRole('button',{name:'Submit review'}));
     await expect(managerForm).toBeHidden();
     await colleague.reload();
-    await expect(colleague.getByRole('button',{name:/Avery Pines.*manager/})).toContainText('submitted');
+    await expect(colleague.getByRole('button',{name:/Avery Pines.*manager/})).toContainText('Submitted');
 
     await view(colleague,'Cycles','Review cycles');
     await press(colleague.getByRole('button',{name:`Write summary — ${employee}, ${cycle}`}));
