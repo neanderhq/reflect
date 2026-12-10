@@ -12,7 +12,18 @@ export async function passwordHash(value:unknown) {const password=validatePasswo
 export async function verifyPassword(password:unknown,hash:string) {if(typeof password!=='string'||password.length>256)return false;const [salt,key]=hash.split(':');const value=await scrypt(password,salt||'00000000000000000000000000000000',64) as Buffer;return !!key&&key.length===128&&timingSafeEqual(value,Buffer.from(key,'hex'));}
 export async function throttle(key:string,limit=10,windowMs=900000) {
  await waitForDbReady();
- const db=getDb(), hashed=digest(key), expires=new Date(Date.now()+windowMs);
+ await consumeThrottle(getDb(),key,limit,windowMs);
+}
+export async function throttleRedemption(hash:string) {
+ await waitForDbReady();
+ await getDb().transaction(async transaction=>{
+  const db=transaction as unknown as Database;
+  await consumeThrottle(db,'redeem:'+hash,5);
+  await consumeThrottle(db,'global-redeem-live',100);
+ });
+}
+async function consumeThrottle(db:Database,key:string,limit:number,windowMs=900000) {
+ const hashed=digest(key), expires=new Date(Date.now()+windowMs);
  const [row]=await db.insert(throttles).values({key:hashed,count:1,expires}).onConflictDoUpdate({target:throttles.key,set:{count:sql`case when ${throttles.expires} < now() then 1 else ${throttles.count}+1 end`,expires:sql`case when ${throttles.expires} < now() then ${expires.toISOString()}::timestamptz else ${throttles.expires} end`}}).returning();
  requireThat(row.count<=limit,'RATE_LIMITED',429);
 }

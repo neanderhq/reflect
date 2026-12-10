@@ -6,7 +6,7 @@ import { companies, people, sessions, tokens } from './schema';
 import { audit, enqueue, stale } from './service';
 import { member, hr } from './policy';
 import { claimIdentity, identities, recoverIdentity } from './native-auth';
-import { digest, verifyPassword, validatePassword, newSession, throttle, issueToken, checkSessionInTransaction } from './session';
+import { digest, verifyPassword, validatePassword, newSession, throttle, throttleRedemption, issueToken, checkSessionInTransaction } from './session';
 export async function login(input:Record<string,unknown>) {
  const address=email(input.email),companyId=id(input.company),role=typeof input.role==='string'&&input.role?input.role:'';
  const password=typeof input.password==='string'&&input.password.length<=256?input.password:'';
@@ -64,8 +64,7 @@ export async function redeem(input:Record<string,unknown>) {
  const [token]=await getDb().select().from(tokens).where(and(eq(tokens.hash,hash),eq(tokens.kind,kind),gt(tokens.expires,new Date())));
  // Reserve a separate admission quota for requests that resolve to live grants.
  if(token){
-   await throttle('redeem:'+hash,5);
-   await throttle('global-redeem-live',100);
+   await throttleRedemption(hash);
  }else{
    await throttle('global-redeem',100);
  }

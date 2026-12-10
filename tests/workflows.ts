@@ -79,6 +79,13 @@ async function main(){
  assert.equal((await rejectedRedeem.json()).error,'RATE_LIMITED');
  assert.equal(await liveCount(),beforeLimited);
 
+ const freshToken=new URL(managerInvite.syntheticLink!,'http://local').searchParams.get('token')!;
+ const freshKey=digest('redeem:'+digest(freshToken));
+ await db.update(schema.throttles).set({count:100}).where(eq(schema.throttles.key,liveKey));
+ for(let retry=0;retry<5;retry++)assert.equal((await redeemThroughRoute(freshToken)).status,429);
+ assert.equal((await db.select().from(schema.throttles).where(eq(schema.throttles.key,freshKey))).length,0);
+ await db.update(schema.throttles).set({expires:new Date(0)}).where(eq(schema.throttles.key,liveKey));
+
  const activate=async(who:string,invitation:Awaited<ReturnType<typeof invite>>)=>{
    assert.ok(invitation.syntheticLink);
    const token=new URL(invitation.syntheticLink,'http://local').searchParams.get('token')!;
