@@ -4,13 +4,13 @@ import { join } from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { NextRequest } from 'next/server';
 import { PDFDocument, PDFArray, PDFRawStream, decodePDFRawStream } from 'pdf-lib';
 import { parse } from 'csv-parse/sync';
 import * as schema from '../server/schema';
 import { setTestDb, loadState, transaction, type Database } from '../server/db';
-import { type Actor, type Cycle, type Template, type Assignment, type Summary, type Packet, reviewTypes } from '../server/model';
+import { AppError, type Actor, type Cycle, type Template, type Assignment, type Summary, type Packet, reviewTypes } from '../server/model';
 import { operation } from '../server/service';
 import { login, setup, invite, recover, redeem, logout } from '../server/auth';
 import { actorFromToken, digest, newSession } from '../server/session';
@@ -62,20 +62,70 @@ async function main(){
  const revisedCsv=csv.replace('Drew Peer,Product,Specialist','Drew Peer,Product,Senior specialist');const updatePreview=await command<any>(hr,'people.preview',{csv:revisedCsv});await command(hr,'people.apply',{csv:revisedCsv,directoryVersion:updatePreview.directoryVersion});assert.equal((await state()).people.find(x=>x.email==='drew@workflow.test')!.title,'Senior specialist');
  const people=(await state()).people;const person=(email:string)=>people.find(p=>p.email===email+'@workflow.test')!;
  const actors:Record<string,Actor>={hr},cookies:Record<string,string>={hr:hrCookie};
- for(const who of ['manager','alex','blair','casey','drew']){
- const p=person(who);
- if (who==='drew') {
-   const expired=await invite(hr,{personId:p.id});
-   const expiredToken=new URL(expired.syntheticLink!,'http://local').searchParams.get('token')!;
-   await db.update(schema.tokens).set({expires:new Date(0)}).where(eq(schema.tokens.hash,digest(expiredToken)));
-   await fail(()=>redeem({token:expiredToken,kind:'invite',password}),'TOKEN_INVALID_OR_EXPIRED');
+ const invitePerson=(who:string)=>invite(hr,{personId:person(who).id});
+ const managerInvite=await invitePerson('manager');
+ const limitedInvite=await invitePerson('drew');
+ const limitedToken=new URL(limitedInvite.syntheticLink!,'http://local').searchParams.get('token')!;
+ for(let attempt=0;attempt<5;attempt++){
+   await assert.rejects(()=>redeem({token:limitedToken,kind:'invite',password:''}),(error:unknown)=>
+     error instanceof AppError&&error.code!=='RATE_LIMITED'&&error.code!=='TOKEN_INVALID_OR_EXPIRED');
  }
- const invitation=await invite(hr,{personId:p.id});assert.ok(invitation.syntheticLink);
- const token=new URL(invitation.syntheticLink!,'http://local').searchParams.get('token')!;
- const stored=(await db.select().from(schema.tokens).where(eq(schema.tokens.hash,digest(token))))[0];assert.ok(stored);assert.ok(!stored.sealed.includes(token));
- cookies[who]=await redeem({token,kind:'invite',password});actors[who]=await actorFromToken(cookies[who]);
- await fail(()=>redeem({token,kind:'invite',password}),'TOKEN_INVALID_OR_EXPIRED');
+ const redeemThroughRoute=(token:string)=>authRoute(req('/api/auth/redeem',undefined,{token,kind:'invite',password}),{params:Promise.resolve({action:'redeem'})});
+ const liveKey=digest('global-redeem-live');
+ const liveCount=async()=>(await db.select({count:schema.throttles.count}).from(schema.throttles).where(eq(schema.throttles.key,liveKey)))[0].count;
+ const beforeLimited=await liveCount();
+ const rejectedRedeem=await redeemThroughRoute(limitedToken);
+ assert.equal(rejectedRedeem.status,429);
+ assert.equal((await rejectedRedeem.json()).error,'RATE_LIMITED');
+ assert.equal(await liveCount(),beforeLimited);
+
+ const freshToken=new URL(managerInvite.syntheticLink!,'http://local').searchParams.get('token')!;
+ const freshKey=digest('redeem:'+digest(freshToken));
+ await db.update(schema.throttles).set({count:100}).where(eq(schema.throttles.key,liveKey));
+ for(let retry=0;retry<5;retry++)assert.equal((await redeemThroughRoute(freshToken)).status,429);
+ assert.equal((await db.select().from(schema.throttles).where(eq(schema.throttles.key,freshKey))).length,0);
+ await db.update(schema.throttles).set({expires:new Date(0)}).where(eq(schema.throttles.key,liveKey));
+
+ const activate=async(who:string,invitation:Awaited<ReturnType<typeof invite>>)=>{
+   assert.ok(invitation.syntheticLink);
+   const token=new URL(invitation.syntheticLink,'http://local').searchParams.get('token')!;
+   const stored=(await db.select().from(schema.tokens).where(eq(schema.tokens.hash,digest(token))))[0];assert.ok(stored);assert.ok(!stored.sealed.includes(token));
+   const redeemed=await redeemThroughRoute(token);
+   assert.equal(redeemed.status,200);
+   cookies[who]=redeemed.cookies.get('lattice_session')!.value;
+   actors[who]=await actorFromToken(cookies[who]);
+   return token;
+ };
+ for(const who of ['manager','alex','blair','casey']){
+   const token=await activate(who,who==='manager'?managerInvite:await invitePerson(who));
+   await fail(()=>redeem({token,kind:'invite',password}),'TOKEN_INVALID_OR_EXPIRED');
  }
+ const expired=await invitePerson('drew');
+ const expiredToken=new URL(expired.syntheticLink!,'http://local').searchParams.get('token')!;
+ await db.update(schema.tokens).set({expires:new Date(0)}).where(eq(schema.tokens.hash,digest(expiredToken)));
+ await fail(()=>redeem({token:expiredToken,kind:'invite',password}),'TOKEN_INVALID_OR_EXPIRED');
+
+ const admissionKey=digest('global-redeem');
+ const admission={count:99,expires:new Date(dateNow()+900000)};
+ await db.insert(schema.throttles).values({key:admissionKey,...admission})
+   .onConflictDoUpdate({target:schema.throttles.key,set:admission});
+ const throttleKeys=async()=>(await db.select({key:schema.throttles.key}).from(schema.throttles)).map(row=>row.key).sort();
+ const keysBefore=await throttleKeys();
+ await fail(()=>redeem({token:'unknown-invite',kind:'invite',password}),'TOKEN_INVALID_OR_EXPIRED');
+ const admissionRow=async()=>(await db.select({count:schema.throttles.count,tuple:sql<string>`ctid::text`})
+   .from(schema.throttles).where(eq(schema.throttles.key,admissionKey)))[0];
+ const saturated=await admissionRow();
+ assert.equal(saturated.count,100);
+ const limitedRequests=await Promise.all(['unknown-reset','another-unknown-invite'].map(token=>redeemThroughRoute(token)));
+ for(const response of limitedRequests){
+   assert.equal(response.status,429);
+   assert.equal((await response.json()).error,'RATE_LIMITED');
+ }
+ assert.deepEqual(await admissionRow(),saturated);
+ assert.deepEqual(await throttleKeys(),keysBefore);
+
+ const drewToken=await activate('drew',await invitePerson('drew'));
+ assert.deepEqual(await admissionRow(),saturated);
  const alex=actors.alex,manager=actors.manager;
  await fail(()=>login({company,email:person('alex').email,role:'manager',password}),'INVALID_CREDENTIALS');
  const throttledLogin=async(email:string)=>authRoute(req('/api/auth/login',undefined,{company,email,password:'wrong-password'}),{params:Promise.resolve({action:'login'})});
@@ -87,6 +137,9 @@ async function main(){
  const csrfRejected=await postWorkspace(new NextRequest('http://127.0.0.1:3000/api/workspace',{method:'POST',body:JSON.stringify({command:'reminders'}),headers:{cookie:`lattice_session=${hrCookie}`}}));assert.equal(csrfRejected.status,403);
  const reset=await recover({company,email:person('alex').email});const resetToken=new URL(reset.syntheticLink!,'http://local').searchParams.get('token')!;
  cookies.alex=await redeem({token:resetToken,kind:'reset',password});actors.alex=await actorFromToken(cookies.alex);
+ // Leave one unresolved attempt for the one-use assertion after both live redemptions.
+ await db.update(schema.throttles).set({count:99}).where(eq(schema.throttles.key,admissionKey));
+ await fail(()=>redeem({token:drewToken,kind:'invite',password}),'TOKEN_INVALID_OR_EXPIRED');
  assert.equal((await getWorkspace(req('/api/workspace',cookies.manager))).status,200);assert.equal((await getWorkspace(req('/api/workspace',cookies.alex))).status,200);
  assert.deepEqual(await recover({company,email:'absent@workflow.test'}),{ok:true});
  const expiredSession=await newSession(db as unknown as Database,{companyId:company,personId:hr.personId},0);await db.update(schema.sessions).set({expires:new Date(0)}).where(eq(schema.sessions.hash,digest(expiredSession)));assert.equal((await getWorkspace(req('/api/workspace',expiredSession))).status,401);
@@ -281,7 +334,14 @@ async function main(){
  const job=(proof:string)=>new NextRequest('http://127.0.0.1:3000/api/jobs',{method:'POST',headers:{authorization:`Bearer ${proof}`}});
  assert.equal((await jobs(job(process.env.SCHEDULER_SECRET!))).status,403);
  delete process.env.NEANDER_EMAIL_FROM;
+
+ const expiredThrottleKey=digest('expired-throttle-fixture');
+ await db.insert(schema.throttles).values({key:expiredThrottleKey,count:1,expires:new Date(0)});
+
  assert.equal((await jobs(job(outboxProof()!))).status,200);
+ const activeKeys=await throttleKeys();
+ assert.ok(activeKeys.includes(admissionKey));
+ assert.ok(!activeKeys.includes(expiredThrottleKey));
  const closedBeforeDispatch=await command<Cycle>(hr,'cycle',{name:'Close before dispatch',start:at(-1),nominationDue:at(1),reviewDue:at(2),releaseDate:at(3),participantIds:currentPeople.map(p=>p.id),templateIds:templates.map(t=>t.id)});await runOutbox(disabledMail);await command(hr,'cycle.status',{id:closedBeforeDispatch.id,revision:0,status:'closed',reason:'Test lifecycle transition'});const beforeClosedSend=sent.length;await runOutbox(good);assert.equal(sent.length,beforeClosedSend);assert.ok((await state()).notices.filter(n=>n.cycleId===closedBeforeDispatch.id).every(n=>n.status==='stale'));
  rState=await state();const rc=rState.cycles.find(c=>c.id===reminderCycle.id)!;await command(hr,'cycle.status',{id:rc.id,revision:rc.revision,status:'closed',reason:'Test lifecycle transition'});await runOutbox(good);assert.ok((await state()).notices.filter(n=>n.cycleId===rc.id).every(n=>n.status==='sent'||n.status==='stale'));
  console.log('PASS 7: native SES command and conservative failures, missing-provider diagnostics, retry/backoff, parallel dedupe, stale submission/closure and protected job endpoint; no external sends');
