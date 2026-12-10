@@ -156,7 +156,8 @@ test('closeout first releases are HR-only, revision-bound and all-or-nothing', a
 
     const updatedSummary = after.summaries.find(s => s.cycleId === cycleId && s.subjectId === 'blair')!;
     const version2 = await command<{ id: string; version: number }>('hr', 'release', {
-      cycleId, subjectId: 'blair', revision: updatedSummary.revision, expectedVersion: 1, confirmPeerOmission: true,
+      cycleId, cycleRevision: after.cycles.find(c => c.id === cycleId)!.revision, subjectId: 'blair',
+      revision: updatedSummary.revision, expectedVersion: 1, confirmPeerOmission: true,
     });
     assert.equal(version2.version, 2);
     assert.equal((await queue()).find(row => row.subjectId === 'blair')?.status, 'released');

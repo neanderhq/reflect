@@ -184,7 +184,7 @@ export default function Workspace(){
    const omit=d.peerReleaseOmissions.some(row=>row.cycleId===c.id&&row.subjectId===subject.id);
    modal('Release results',<div className="space-y-4">
      <p>Release version {expectedVersion+1} to {subject.name}. Existing versions remain in history.</p>
-     <Form fields={[]} submit="Release packet" onSubmit={v=>run('release',{cycleId:c.id,subjectId:subject.id,
+     <Form fields={[]} submit="Release packet" onSubmit={v=>run('release',{cycleId:c.id,cycleRevision:c.revision,subjectId:subject.id,
        revision:summary.revision,expectedVersion,confirmPeerOmission:v.confirmPeerOmission==='on'})}>
        {omit&&<div className="space-y-2 text-sm">
          <p>Reviewer names are hidden. To include feedback from nominated peers, enable reviewer names in Cycle settings.</p>
