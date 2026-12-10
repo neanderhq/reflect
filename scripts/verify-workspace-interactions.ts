@@ -86,7 +86,7 @@ export async function verifyWorkspaceInteractions(browser: Browser, origin: stri
     await expect(importButton).toBeFocused();
 
     await signIn(employee, origin, 'alex@reflect.test', password);
-    await openView(employee, /My Reviews/, 'Reviews');
+    await openView(employee, /My reviews/, 'Reviews');
     const trigger = employee.getByRole('button', { name: /Your self reflection.*Autumn growth reviews/ });
     const dialog = employee.getByRole('dialog', { name: 'Your self reflection' });
     const answer = dialog.getByRole('textbox');
