@@ -145,13 +145,29 @@ async function main(){
    req('/api/auth/'+action,undefined,input,client),{params:Promise.resolve({action})}
  );
  const fallbackBuckets=[digest('global-login'),digest('global-recover')];
+ const fallbackCount=async(key:string)=>(await db.select({count:schema.throttles.count}).from(schema.throttles)
+   .where(eq(schema.throttles.key,key)))[0]?.count;
+ const limitedRecovery={company,email:'limited-recovery@workflow.test'};
+ await db.insert(schema.throttles).values([
+   {key:digest('recover:'+company+':'+limitedRecovery.email),count:4,expires},
+   {key:fallbackBuckets[1],count:99,expires},
+ ]);
+ await db.update(schema.throttles).set({count:299}).where(eq(schema.throttles.key,fallbackBuckets[0]));
+ assert.equal((await throttledLogin(person('alex').email)).status,429);
+ assert.equal((await authRequest('recover',limitedRecovery)).status,429);
+ assert.equal(await fallbackCount(fallbackBuckets[0]),299);
+ assert.equal(await fallbackCount(fallbackBuckets[1]),99);
+ const otherCredentials={company,email:person('manager').email,password};
+ const foreignCredentials={company:other,email:'hr@isolation.test',password};
+ assert.equal((await authRequest('login',otherCredentials)).status,200);
+ assert.ok((await recover({company:other,email:foreignCredentials.email})).syntheticLink);
+ assert.equal(await fallbackCount(fallbackBuckets[0]),300);
+ assert.equal(await fallbackCount(fallbackBuckets[1]),100);
  for(const [index,count] of [300,100].entries()){
    const entry={count,expires};
    await db.insert(schema.throttles).values({key:fallbackBuckets[index],...entry})
      .onConflictDoUpdate({target:schema.throttles.key,set:entry});
  }
- const otherCredentials={company,email:person('manager').email,password};
- const foreignCredentials={company:other,email:'hr@isolation.test',password};
  for(const [target,client] of [[otherCredentials,limitedClient],[foreignCredentials,unrelatedClient]] as const){
    assert.equal((await authRequest('login',target,client)).status,429);
    assert.equal((await authRequest('recover',{company:target.company,email:target.email},client)).status,429);

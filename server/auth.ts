@@ -7,7 +7,7 @@ import { companies, people, sessions, tokens } from './schema';
 import { audit, enqueue, stale } from './service';
 import { member, hr } from './policy';
 import { claimIdentity, identities, recoverIdentity } from './native-auth';
-import { digest, verifyPassword, validatePassword, newSession, throttle, throttleRedemption, issueToken, checkSessionInTransaction } from './session';
+import { digest, verifyPassword, validatePassword, newSession, throttle, throttlePair, throttleRedemption, issueToken, checkSessionInTransaction } from './session';
 function trustedClient(headers?:Headers) {
  // Enable only when the ingress strips and overwrites this header with the client IP.
  if(process.env.AUTH_TRUST_PROXY_CLIENT_IP!=='1')return;
@@ -24,16 +24,14 @@ function trustedClient(headers?:Headers) {
  const groups=end===undefined?left:[...left,...Array<string>(8-left.length-right.length).fill('0'),...right];
  return groups.slice(0,4).join(':');
 }
-async function throttleClient(action:string,limit:number,headers?:Headers,fallback?:string) {
+function clientBucket(action:string,headers?:Headers) {
  const client=trustedClient(headers);
- const bucket=client?`${action}:client:${client}`:fallback;
- if(bucket)await throttle(bucket,limit);
+ return client?`${action}:client:${client}`:undefined;
 }
 export async function login(input:Record<string,unknown>,headers?:Headers) {
  const address=email(input.email),companyId=id(input.company),role=typeof input.role==='string'&&input.role?input.role:'';
  const password=typeof input.password==='string'&&input.password.length<=256?input.password:'';
- await throttleClient('login',300,headers,'global-login');
- await throttle('login:'+companyId+':'+address);
+ await throttlePair('login:'+companyId+':'+address,10,clientBucket('login',headers)??'global-login',300);
  return transaction(companyId,async(s,db)=>{
    const p=s.people.find(p=>p.email===address);
    requireThat(p?.active&&(!role||p.role===role)&&password,'INVALID_CREDENTIALS',401);
@@ -53,7 +51,7 @@ export async function login(input:Record<string,unknown>,headers?:Headers) {
 export async function setup(input:Record<string,unknown>,headers?:Headers) {
  const configured=process.env.HR_SETUP_KEY;const supplied=String(input.setupKey||'');
  if(!configured||!timingSafeEqual(Buffer.from(digest(configured)),Buffer.from(digest(supplied)))) {
-   await throttleClient('setup',5,headers,'setup');
+   await throttle(clientBucket('setup',headers)??'setup',5);
    throw new AppError('SETUP_NOT_AUTHORIZED',403);
  }
  const companyId=id(input.company),name=text(input.companyName,120),address=email(input.email),fullName=text(input.name,120);
@@ -80,8 +78,7 @@ export async function invite(actor:Actor,input:Record<string,unknown>) {
 }
 export async function recover(input:Record<string,unknown>,headers?:Headers) {
  const address=email(input.email),companyId=id(input.company);
- await throttleClient('recover',100,headers,'global-recover');
- await throttle('recover:'+companyId+':'+address,4);
+ await throttlePair('recover:'+companyId+':'+address,4,clientBucket('recover',headers)??'global-recover',100);
  try{return await transaction(companyId,async(s,db)=>{const p=s.people.find(x=>x.email===address&&x.active);if(!p)return{ok:true};const issued=await issueToken(db,companyId,p.id,'reset');enqueue(s,p.id,'reset',issued.hash,'/login');return{ok:true,...(process.env.APP_ENV==='synthetic'&&process.env.NODE_ENV!=='production'&&!process.env.DATABASE_URL&&address.endsWith('.test')?{syntheticLink:`/login?token=${issued.value}&kind=reset`}:{})};});}catch(e){if(e instanceof AppError&&e.code==='NOT_FOUND')return{ok:true};throw e;}
 }
 export async function redeem(input:Record<string,unknown>,headers?:Headers) {
@@ -93,7 +90,8 @@ export async function redeem(input:Record<string,unknown>,headers?:Headers) {
  if(token){
    await throttleRedemption(hash);
  }else{
-   await throttleClient('redeem',100,headers);
+   const client=clientBucket('redeem',headers);
+   if(client)await throttle(client,100);
    await throttle('global-redeem',100);
  }
  const password=validatePassword(input.password);
