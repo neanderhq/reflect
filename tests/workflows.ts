@@ -178,6 +178,26 @@ async function main(){
  policy.peer.include=true;
  policy.peer.disclose=false;
  await command(hr,'cycle.update',{id:cycle.id,revision:live.revision,minGroup:3,policy});
+ await transaction(company,state=>{
+   const reviewed=state.assignments.find(a=>a.type==='peer'&&a.subjectId===person('alex').id&&a.status==='submitted')!;
+   assert.ok(reviewed);
+   for(const [subject,author,score] of [['blair','casey',3],['casey','drew',5]] as const) {
+     const extra=structuredClone(reviewed);
+     state.assignments.push({...extra,id:crypto.randomUUID(),subjectId:person(subject).id,authorId:person(author).id,
+       answers:{...extra.answers,[extra.questions.find(q=>q.kind==='rating')!.id]:score}});
+   }
+ });
+ const peerExport=`/api/export?cycle=${cycle.id}&team=Product&type=peer`;
+ const [managerPeer]=await (await getExport(req(peerExport,cookies.manager))).json();
+ assert.equal(managerPeer.submitted,3);
+ assert.equal(managerPeer.average,null);
+ assert.equal(managerPeer.ratingCount,null);
+ const [hrPeerReport]=await (await getExport(req(peerExport,hrCookie))).json();
+ assert.equal(hrPeerReport.average,3);
+ assert.equal(hrPeerReport.ratingCount,3);
+ const [managerPeerCsv]=parse(await (await getExport(req(peerExport+'&format=csv',cookies.manager))).text(),{columns:true}) as Record<string,string>[];
+ assert.equal(managerPeerCsv['Average (1–5)'],'Suppressed');
+ assert.equal(managerPeerCsv['Rating count'],'Suppressed');
  for(const cookie of [cookies.manager,hrCookie]){
  assert.deepEqual(await (await getExport(req(`/api/export?cycle=${cycle.id}&type=self`,cookie))).json(),[]);
  const text=await pdfText(new Uint8Array(await (await getExport(req(`/api/export?cycle=${cycle.id}&type=self&format=pdf`,cookie))).arrayBuffer()));assert.ok(!text.includes('Acceptance cycle /'));
@@ -202,13 +222,16 @@ async function main(){
  await fail(async()=>command(hr,'release',{cycleId:cycle.id,subjectId:person('alex').id,revision:summary.revision,expectedVersion:0}),'RELEASE_NOT_DUE');
  clock=Date.parse((await state()).cycles[0].releaseDate)+1;
  await fail(async()=>command(actors.blair,'review.save',{id:(await state()).assignments.find(a=>a.authorId===person('blair').id)!.id,revision:1,answers:{}}),'PHASE_DEADLINE_PASSED');
- const packet=await command<Packet>(hr,'release',{cycleId:cycle.id,subjectId:person('alex').id,revision:summary.revision,expectedVersion:0});assert.equal(packet.version,1);assert.ok(!packet.feedback.some(f=>f.type==='self'));
- const peerFeedback=packet.feedback.filter(f=>f.type==='peer');
- assert.equal(peerFeedback.length,1);
- const [releasedPeer]=peerFeedback;
- assert.ok(releasedPeer);
- assert.ok(!('authorName' in releasedPeer));
- assert.ok(releasedPeer.answers.some(answer=>answer.value==='Submitted peer example'));
+ const closeout=await command<{rows:{subjectId:string;token?:string;omitPeerFeedback?:boolean}[]}>(hr,'cycle.closeout',{cycleId:cycle.id});
+ const ready=closeout.rows.find(row=>row.subjectId===person('alex').id);
+ assert.ok(ready?.token&&ready.omitPeerFeedback);
+ await fail(()=>command(hr,'release.batch',{cycleId:cycle.id,selection:[{subjectId:ready.subjectId,token:ready.token}]}),'PEER_OMISSION_CONFIRMATION_REQUIRED');
+ await fail(()=>command(hr,'release',{cycleId:cycle.id,subjectId:person('alex').id,revision:summary.revision,expectedVersion:0}),'PEER_OMISSION_CONFIRMATION_REQUIRED');
+ assert.deepEqual((await snapshot(hrCookie)).peerReleaseOmissions,[{cycleId:cycle.id,subjectId:person('alex').id}]);
+ const packet=await command<Packet>(hr,'release',{cycleId:cycle.id,subjectId:person('alex').id,revision:summary.revision,expectedVersion:0,confirmPeerOmission:true});
+ assert.equal(packet.version,1);
+ assert.ok(packet.peerFeedbackOmitted);
+ assert.ok(!packet.feedback.some(f=>f.type==='self'||f.type==='peer'));
  const recipientView=await snapshot(cookies.alex);
  assert.deepEqual(recipientView.nominations,[approvedNomination]);
  const releasedPacket:Packet|undefined=recipientView.packets.find((item:Packet)=>item.id===packet.id);
@@ -223,7 +246,15 @@ async function main(){
  assert.equal(hrPeer?.authorName,person('blair').name);
  await command(actors.alex,'acknowledge',{id:packet.id});await command(actors.alex,'acknowledge',{id:packet.id});assert.equal((await state()).acknowledgments.length,1);
  await fail(async()=>command(hr,'release',{cycleId:cycle.id,subjectId:person('alex').id,revision:summary.revision,expectedVersion:0}),'PACKET_VERSION_CONFLICT');
- await command(hr,'release',{cycleId:cycle.id,subjectId:person('alex').id,revision:summary.revision,expectedVersion:1});assert.equal((await snapshot(cookies.alex)).packets.length,2);
+ live=(await state()).cycles[0];const named=structuredClone(live.policy);named.peer.disclose=true;
+ await command(hr,'cycle.update',{id:cycle.id,revision:live.revision,policy:named});
+ const namedPacket=await command<Packet>(hr,'release',{cycleId:cycle.id,subjectId:person('alex').id,revision:summary.revision,expectedVersion:1});
+ const [namedFeedback]=namedPacket.feedback.filter(f=>f.type==='peer');
+ assert.equal(namedFeedback.authorName,person('blair').name);
+ const history=(await snapshot(cookies.alex)).packets as Packet[];
+ assert.equal(history.length,2);
+ assert.ok(history.find(row=>row.id===packet.id)?.peerFeedbackOmitted);
+ assert.equal(history.find(row=>row.id===namedPacket.id)?.feedback.find(f=>f.type==='peer')?.authorName,person('blair').name);
  live=(await state()).cycles[0];const tighten=structuredClone(live.policy);tighten.manager.disclose=false;await command(hr,'cycle.update',{id:live.id,revision:live.revision,policy:tighten});assert.ok((await snapshot(cookies.alex)).packets.every((p:any)=>p.feedback.filter((f:any)=>f.type==='manager').every((f:any)=>!f.authorName)));assert.ok((await state()).packets[0].feedback.find(f=>f.type==='manager')?.authorName);
  await command(manager,'action',{subjectId:person('alex').id,ownerId:person('alex').id,title:'Develop facilitation',due:at(10),notes:'Practice next week',progress:'planned'});let action=(await state()).actions[0];
  await command(actors.alex,'action',{...action,progress:'in_progress'});await fail(async()=>command(actors.alex,'action',{...action,progress:'complete'}),'REVISION_CONFLICT');

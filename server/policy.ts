@@ -23,13 +23,21 @@ export function feedbackProjection(s:State,c:Cycle,subjectId:string):Feedback[] 
 }
 function visibleFeedback(s:State,p:Person,c:Cycle,subjectId:string,feedback:Feedback[]) {
   // Packet recipients and managers with review access can also see approved nominations.
-  if(p.role==='hr_admin'||c.policy.peer.disclose||!s.nominations.some(n=>n.cycleId===c.id&&n.subjectId===subjectId&&n.status==='approved'))return feedback;
-  return feedback.filter(f=>f.type!=='peer');
+  if(p.role==='hr_admin'||!hasApprovedNominee(s,c,subjectId))return feedback;
+  return feedback.filter(f=>f.type!=='peer'||(c.policy.peer.disclose&&f.authorName));
+}
+function hasApprovedNominee(s:State,c:Cycle,subjectId:string) {
+  return s.nominations.some(n=>n.cycleId===c.id&&n.subjectId===subjectId&&n.status==='approved');
+}
+export function omitsNominatedPeerFeedback(s:State,c:Cycle,subjectId:string) {
+  return c.policy.peer.include&&!c.policy.peer.disclose&&hasApprovedNominee(s,c,subjectId)&&
+    s.assignments.some(a=>a.cycleId===c.id&&a.subjectId===subjectId&&a.type==='peer'&&a.status==='submitted');
 }
 export function packetProjection(s:State,p:Person,packet:Packet):Packet|null {
   const c=cycle(s,packet.cycleId); if(packet.subjectId!==p.id && !canManage(s,p,c,packet.subjectId)) return null;
   const feedback=visibleFeedback(s,p,c,packet.subjectId,packet.feedback);
-  return {...packet,feedback:feedback.filter(f=>c.policy[f.type].include).map(f=>{const {authorName,...anonymous}=f;return c.policy[f.type].disclose?f:anonymous;})};
+  return {...packet,...(feedback.length!==packet.feedback.length?{peerFeedbackOmitted:true}:{}),
+    feedback:feedback.filter(f=>c.policy[f.type].include).map(f=>{const {authorName,...anonymous}=f;return c.policy[f.type].disclose?f:anonymous;})};
 }
 export function actionAllowed(s:State,p:Person,subjectId:string) { return p.id===subjectId || p.role==='hr_admin' || (p.role==='manager' && s.people.some(x=>x.id===subjectId && x.managerId===p.id)); }
 export function goalWritable(s:State,p:Person,subjectId:string) {
@@ -76,6 +84,8 @@ export function workspace(s:State,p:Person) {
     submittedFeedback:p.role==='hr_admin'?s.assignments.filter(a=>a.status==='submitted').map(a=>({...a,authorName:s.people.find(x=>x.id===a.authorId)?.name})):[],
     summaries:s.summaries.filter(x=>canManage(s,p,cycle(s,x.cycleId),x.subjectId)),
     packets,
+    peerReleaseOmissions:p.role==='hr_admin'?permittedCycles.flatMap(c=>c.roster.filter(
+      r=>omitsNominatedPeerFeedback(s,c,r.id)).map(r=>({cycleId:c.id,subjectId:r.id}))):[],
     acknowledgments:s.acknowledgments.filter(a=>a.subjectId===p.id||s.packets.some(k=>k.id===a.packetId&&canManage(s,p,cycle(s,k.cycleId),k.subjectId))),
     goals,
     actions,

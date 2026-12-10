@@ -140,9 +140,13 @@ export async function verifyFollowUp(browser: Browser, origin: string, password:
     await expect(queue.getByRole('heading', { name: 'Confirm first release' })).toBeFocused();
     await expect(queue.getByRole('listitem')).toHaveText(['Blair Patel', 'Casey Rossi']);
     const confirm = queue.getByRole('button', { name: 'Confirm release' });
+    const omitPeer = queue.getByRole('checkbox', { name: 'Omit nominated peer feedback from this release' });
+    await expect(confirm).toBeDisabled();
     await fitPhone(hr, queue);
     await shot(hr, 'phone-closeout-confirmation');
     await api(hrDesktop, 'calibrate', { id: blairSummary.id, revision: blairSummary.revision, rating: 4, reason: 'Compare fictional project scope' });
+    await tabTo(hr, omitPeer);
+    await hr.keyboard.press('Space');
     await tabTo(hr, confirm);
     await hr.keyboard.press('Enter');
     const stale = queue.getByRole('alert');
@@ -161,6 +165,9 @@ export async function verifyFollowUp(browser: Browser, origin: string, password:
     }
     await tabTo(hr, review);
     await hr.keyboard.press('Enter');
+    await expect(omitPeer).not.toBeChecked();
+    await tabTo(hr, omitPeer);
+    await hr.keyboard.press('Space');
     await tabTo(hr, confirm);
     await hr.keyboard.press('Enter');
     await expect(queue.getByRole('status')).toHaveText('Released 2 packets. The cycle stays open.');
