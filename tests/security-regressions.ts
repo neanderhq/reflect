@@ -14,6 +14,7 @@ import { generate, enqueue } from '../server/service';
 import { workspace } from '../server/policy';
 import { passwordHash, verifyPassword, newSession } from '../server/session';
 import { body as parseBody } from '../server/http';
+import { useIdentityFixture } from './support/identity';
 import { GET as getWorkspace, POST as postWorkspace } from '../app/api/workspace/route';
 import { GET as getExport } from '../app/api/export/route';
 
@@ -121,6 +122,30 @@ try {
     assert.equal((await postWorkspace(unreadRequest)).status,401);
     assert.equal(pulls,0,'Workspace POST must validate the session before reading the request body');
   }
+
+  const identities=useIdentityFixture();
+  const managedHr={uid:'managed-hr-fixture',email:hr.email,password:'unused-synthetic-password',disabled:false};
+  identities.set(hr.email,managedHr);
+  const managed=structuredClone(migrated);
+  managed.people.find(p=>p.id===hr.id)!.managedUid=managedHr.uid;
+  await persistState(db,company,migrated,managed);
+  const hrCookie=await newSession(db,{companyId:company,personId:hr.id},hr.authVersion);
+  const draft={command:'template',name:'Fixture template',role:'all',type:'self',questions:[{text:'Example',kind:'written',required:false}]};
+  const pendingBody=new ReadableStream<Uint8Array>({
+    pull(controller){
+      managedHr.disabled=true;
+      controller.enqueue(Buffer.from(JSON.stringify(draft)));
+      controller.close();
+    },
+  },{highWaterMark:0});
+  const pendingInit={method:'POST',headers:request('/api/workspace',hrCookie,draft).headers,body:pendingBody,duplex:'half' as const};
+  const lateRevocation=new NextRequest('http://127.0.0.1:3000/api/workspace',pendingInit);
+  const revoked=await postWorkspace(lateRevocation);
+  assert.equal(revoked.status,401);
+  assert.deepEqual(await revoked.json(),{error:'SESSION_REVOKED'});
+  assert.deepEqual((await loadState(db,company)).templates,managed.templates);
+  managedHr.disabled=false;
+  assert.equal((await postWorkspace(request('/api/workspace',hrCookie,draft))).status,200);
 
   const character='é';
   const reviewText=character+'x'.repeat(250000-Buffer.byteLength(JSON.stringify({text:character})));
