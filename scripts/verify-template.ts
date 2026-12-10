@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Pool } from 'pg';
-import { chromium, expect } from '@playwright/test';
+import { chromium, expect, type APIResponse } from '@playwright/test';
 import { seedTemplate, DEMO_COMPANY } from './seed-template';
 import { verifyWorkspaceInteractions } from './verify-workspace-interactions';
 import { verifyFollowUp } from './verify-follow-up';
@@ -112,7 +112,7 @@ async function main() {
     assert.equal(anonymous.status, 401);
     for (const [email, role] of [['manager@reflect.test', 'manager'], ['alex@reflect.test', 'employee']]) {
       const isolated = await browser.newContext();
-      const login = await isolated.request.post(`${origin.origin}/api/auth/login`, { headers: { origin: origin.origin, 'X-Lattice-Request': '1' }, data: { company: DEMO_COMPANY, email, password } });
+      const login: APIResponse = await isolated.request.post(`${origin.origin}/api/auth/login`, { headers: { origin: origin.origin, 'X-Lattice-Request': '1' }, data: { company: DEMO_COMPANY, email, password } });
       assert.equal(login.status(), 200, await login.text());
       const data = await (await isolated.request.get(`${origin.origin}/api/workspace`)).json();
       assert.equal(data.me.role, role);
