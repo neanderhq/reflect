@@ -64,8 +64,8 @@ export async function redeem(input:Record<string,unknown>) {
  const [token]=await getDb().select().from(tokens).where(and(eq(tokens.hash,hash),eq(tokens.kind,kind),gt(tokens.expires,new Date())));
  // Reserve a separate admission quota for requests that resolve to live grants.
  if(token){
-   await throttle('global-redeem-live',100);
    await throttle('redeem:'+hash,5);
+   await throttle('global-redeem-live',100);
  }else{
    await throttle('global-redeem',100);
  }

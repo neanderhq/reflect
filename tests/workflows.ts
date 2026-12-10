@@ -70,13 +70,23 @@ async function main(){
    await assert.rejects(()=>redeem({token:limitedToken,kind:'invite',password:''}),(error:unknown)=>
      error instanceof AppError&&error.code!=='RATE_LIMITED'&&error.code!=='TOKEN_INVALID_OR_EXPIRED');
  }
- await fail(()=>redeem({token:limitedToken,kind:'invite',password}),'RATE_LIMITED');
+ const redeemThroughRoute=(token:string)=>authRoute(req('/api/auth/redeem',undefined,{token,kind:'invite',password}),{params:Promise.resolve({action:'redeem'})});
+ const liveKey=digest('global-redeem-live');
+ const liveCount=async()=>(await db.select({count:schema.throttles.count}).from(schema.throttles).where(eq(schema.throttles.key,liveKey)))[0].count;
+ const beforeLimited=await liveCount();
+ const rejectedRedeem=await redeemThroughRoute(limitedToken);
+ assert.equal(rejectedRedeem.status,429);
+ assert.equal((await rejectedRedeem.json()).error,'RATE_LIMITED');
+ assert.equal(await liveCount(),beforeLimited);
 
  const activate=async(who:string,invitation:Awaited<ReturnType<typeof invite>>)=>{
    assert.ok(invitation.syntheticLink);
    const token=new URL(invitation.syntheticLink,'http://local').searchParams.get('token')!;
    const stored=(await db.select().from(schema.tokens).where(eq(schema.tokens.hash,digest(token))))[0];assert.ok(stored);assert.ok(!stored.sealed.includes(token));
-   cookies[who]=await redeem({token,kind:'invite',password});actors[who]=await actorFromToken(cookies[who]);
+   const redeemed=await redeemThroughRoute(token);
+   assert.equal(redeemed.status,200);
+   cookies[who]=redeemed.cookies.get('lattice_session')!.value;
+   actors[who]=await actorFromToken(cookies[who]);
    return token;
  };
  for(const who of ['manager','alex','blair','casey']){
