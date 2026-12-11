@@ -25,8 +25,8 @@ class DeploymentExamplesTests(unittest.TestCase):
             self.assertEqual(requirements[name]['generator'], 'opaque-random')
             self.assertTrue(requirements[name]['required'])
         self.assertEqual(requirements['NEANDER_AUTH_FIRST_PUBLISHER_URL']['source'], 'provisioned')
-        self.assertEqual(requirements['NEANDER_AUTH_FIRST_PUBLISHER_URL']['provider'], 'Neander')
-        self.assertTrue(requirements['NEANDER_AUTH_FIRST_PUBLISHER_URL']['required'])
+        self.assertEqual(requirements['NEANDER_AUTH_FIRST_PUBLISHER_URL']['provider'], 'IdentityPlatform')
+        self.assertFalse(requirements['NEANDER_AUTH_FIRST_PUBLISHER_URL']['required'])
         self.assertEqual(metadata['managed_services'], {'web': ['auth', 'email', 'scheduling']})
 
     def test_database_and_auth_recipes_declare_complete_requirements(self):
