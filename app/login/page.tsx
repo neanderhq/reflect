@@ -14,6 +14,7 @@ const headings = { login: 'Sign in', recover: 'Recover access', 'setup-link': 'S
 
 export default function Login() {
   const title = useRef<HTMLHeadingElement>(null);
+  const focusLogin = useRef(false);
   const feedback = useRef<HTMLDivElement>(null);
   const [mode, setMode] = useState<Mode>('login');
   const [link, setLink] = useState({ token: '', kind: '' });
@@ -40,7 +41,10 @@ export default function Login() {
     }
   }, []);
 
-  useEffect(() => { if (mode !== 'login') title.current?.focus(); }, [mode]);
+  useEffect(() => {
+    if (mode !== 'login' || focusLogin.current) title.current?.focus();
+    focusLogin.current = false;
+  }, [mode]);
   useEffect(() => { if (error || notice) feedback.current?.focus(); }, [error, notice]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -59,7 +63,7 @@ export default function Login() {
       if (!response.ok) throw new Error(data.error === 'RUNTIME_SECRETS_NOT_CONFIGURED' ? (data.details ?? data.error) : (data.error ?? 'Request failed'));
       if (mode === 'recover') setNotice('If the account exists and email delivery is configured, you will receive a reset link.');
       else if (mode === 'setup-link') setNotice('If this is the publisher’s email, you’ll receive a sign-in link.');
-      else location.assign(mode === 'login' ? next : '/');
+      else location.assign(mode === 'login' ? next : mode === 'setup' ? '/?setup=complete' : '/');
     } catch (cause) {
       const code = cause instanceof Error ? cause.message : 'Request failed.';
       const messages: Record<string,string> = {
@@ -80,6 +84,7 @@ export default function Login() {
     }
   }
   function navigate(next: Mode) {
+    focusLogin.current = next === 'login';
     setNotice('');
     setError('');
     setPublisherCode('');

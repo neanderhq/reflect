@@ -92,6 +92,7 @@ export async function verifyCompanyLaunch(
     await hr.getByLabel('Email',{exact:true}).fill(hrEmail);
     await press(create);
     await expect(hr.getByText('Start your first review cycle',{exact:true})).toBeVisible();
+    await expect(hr.getByRole('heading',{name:'Overview',exact:true})).toBeFocused();
     const before=await snapshot(hr);
     assert.equal(before.me.role,'hr_admin');
     assert.equal(before.me.email,hrEmail);
