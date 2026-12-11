@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { AppError } from '../../server/model';
-import { setTestIdentity } from '../../server/native-auth';
+import { claimIdentity, setTestIdentity } from '../../server/native-auth';
+import { setTestPublisher } from '../../server/publisher';
 
 export function useIdentityFixture() {
   const accounts = new Map<string, { uid: string; email: string; password: string; disabled?: boolean }>();
@@ -22,6 +23,12 @@ export function useIdentityFixture() {
       const user=[...accounts.values()].find(user=>user.uid===uid);
       if (!user) throw new Error('Account missing');
       user.password=password;
+    },
+  });
+  setTestPublisher({
+    async claim(email,password,code) {
+      if (code !== 'fictional-publisher-link') throw new AppError('PUBLISHER_LINK_INVALID',401);
+      return claimIdentity(email,password);
     },
   });
   return accounts;

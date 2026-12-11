@@ -1,12 +1,14 @@
-import { timingSafeEqual, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
-import { and, eq, sql, gt } from 'drizzle-orm';
+import { and, eq, ne, sql, gt } from 'drizzle-orm';
 import { getDb, transaction, loadState, persistState, uniqueEmail, waitForDbReady, Database } from './db';
 import { Actor, AppError, email, id, text, requireThat, emptyState } from './model';
-import { companies, people, sessions, tokens } from './schema';
+import { companies, DEMO_COMPANY, people, sessions, tokens } from './schema';
 import { audit, enqueue, stale } from './service';
 import { member, hr } from './policy';
 import { claimIdentity, identities, recoverIdentity } from './native-auth';
+import { enrollPublisher, sendPublisherLink } from './publisher';
+import { appOrigin } from './runtime-config';
 import { digest, verifyPassword, validatePassword, newSession, throttle, throttlePair, throttleRedemption, issueToken, checkSessionInTransaction } from './session';
 function trustedClient(headers?:Headers) {
  // Enable only when the ingress strips and overwrites this header with the client IP.
@@ -48,22 +50,35 @@ export async function login(input:Record<string,unknown>,headers?:Headers) {
    return newSession(db,{companyId,personId:p.id},p.authVersion);
  }).catch(e=>{if(e instanceof AppError&&e.code==='NOT_FOUND')throw new AppError('INVALID_CREDENTIALS',401);throw e;});
 }
-export async function setup(input:Record<string,unknown>,headers?:Headers) {
- const configured=process.env.HR_SETUP_KEY;const supplied=String(input.setupKey||'');
- if(!configured||!timingSafeEqual(Buffer.from(digest(configured)),Buffer.from(digest(supplied)))) {
-   await throttle(clientBucket('setup',headers)??'setup',5);
-   throw new AppError('SETUP_NOT_AUTHORIZED',403);
- }
+async function requireNewCompany(db:Database) {
+ const existing=await db.select({id:companies.id}).from(companies).where(ne(companies.id,DEMO_COMPANY)).limit(1);
+ requireThat(!existing.length,'WORKSPACE_EXISTS',409);
+}
+export async function setupLink(input:Record<string,unknown>) {
+ const address=email(input.email);
+ await throttle('setup-link:'+address,5);
+ await throttle('global-setup-link',100);
+ await requireNewCompany(getDb());
+ const origin=appOrigin();
+ requireThat(origin,'MANAGED_SIGN_IN_UNAVAILABLE',503);
+ await sendPublisherLink(address,origin);
+ return {ok:true};
+}
+export async function setup(input:Record<string,unknown>) {
  const companyId=id(input.company),name=text(input.companyName,120),address=email(input.email),fullName=text(input.name,120);
  requireThat(name&&fullName);
+ requireThat(companyId!==DEMO_COMPANY,'WORKSPACE_ID_RESERVED',400);
+ const code=text(input.code,2048);
+ requireThat(code,'PUBLISHER_LINK_INVALID',401);
+ await throttle('setup:'+address,8);
+ await throttle('global-setup',150);
  const password=validatePassword(input.password);
  await waitForDbReady();
  return getDb().transaction(async raw=>{
    const db=raw as unknown as Database;
    await db.execute(sql`select pg_advisory_xact_lock(417362)`);
-   const existing=await db.select().from(companies).where(eq(companies.id,companyId));
-   requireThat(!existing.length,'WORKSPACE_EXISTS',409);
-   const managedUid=await claimIdentity(address,password);
+   await requireNewCompany(db);
+   const managedUid=await enrollPublisher(address,password,code);
    await db.insert(companies).values({id:companyId,name});
    const s=emptyState();
    const p={id:randomUUID(),name:fullName,email:address,team:'People',title:'HR Administrator',managerId:null,role:'hr_admin' as const,active:true,passwordHash:'',managedUid,authVersion:0};

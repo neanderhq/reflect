@@ -31,7 +31,7 @@ async function main() {
   assert.ok(['127.0.0.1','localhost','[::1]'].includes(runtimeDatabase.hostname), 'Verification may only create a database on its local disposable PostgreSQL service');
   if (process.platform === 'darwin' && ['127.0.0.1', 'localhost'].includes(runtimeDatabase.hostname)) runtimeDatabase.hostname = 'host.docker.internal';
   const environment = { DATABASE_URL: runtimeDatabase.href, APP_ORIGIN: origin.origin,
-    AUTH_TOKEN_KEY: process.env.AUTH_TOKEN_KEY!, HR_SETUP_KEY: process.env.HR_SETUP_KEY!,
+    AUTH_TOKEN_KEY: process.env.AUTH_TOKEN_KEY!,
     SCHEDULER_SECRET: process.env.SCHEDULER_SECRET!, DEMO_PASSWORD: password };
   const administrator = new Pool({connectionString:databaseUrl});
   const emptyName = 'reflect_empty_' + randomUUID().replaceAll('-','').slice(0,16);
@@ -135,7 +135,7 @@ async function main() {
     aws=await startAwsFixture(runtimeHost);
     await launch({...auth.environment,...aws.environment,DATABASE_URL:runtimeDatabase.href});
     await ready();
-    await verifyCompanyLaunch(browser,origin.origin,password,process.env.HR_SETUP_KEY!,aws,async()=>{
+    await verifyCompanyLaunch(browser,origin.origin,password,auth,aws,async()=>{
       await exec('docker',['restart',name],{timeout:60000});
       await ready();
     },capture);

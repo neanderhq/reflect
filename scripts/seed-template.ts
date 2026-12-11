@@ -8,7 +8,7 @@ import { emptyState } from '../server/model';
 import { passwordHash } from '../server/session';
 import { syntheticState } from '../server/synthetic';
 
-export const DEMO_COMPANY = 'reflect-demo';
+export const DEMO_COMPANY = schema.DEMO_COMPANY;
 export async function seedTemplate(databaseUrl = process.env.DATABASE_URL, password = process.env.DEMO_PASSWORD) {
   if (!databaseUrl || !password) throw new Error('DATABASE_URL and DEMO_PASSWORD are required');
   const pool = new Pool({ connectionString: databaseUrl, connectionTimeoutMillis: 10000 });

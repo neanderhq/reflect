@@ -41,7 +41,7 @@ async function main(){
  let client=new PGlite(join(folder,'source'));let db=drizzle(client,{schema});setTestDb(db as unknown as Database);
  const fetchBefore=globalThis.fetch;globalThis.fetch=async()=>{throw new Error('External network forbidden in workflow tests');};
  const dateNow=Date.now;let clock=dateNow();Date.now=()=>clock;
- process.env.APP_ENV='synthetic';process.env.APP_ORIGIN='http://127.0.0.1:3000';process.env.AUTH_TOKEN_KEY='synthetic-token-key-for-tests-32-chars';process.env.HR_SETUP_KEY='synthetic-setup-key-for-tests-32-chars';process.env.SCHEDULER_SECRET='synthetic-scheduler-for-tests-32-chars';delete process.env.NEANDER_EMAIL_FROM;delete process.env.AWS_SES_CONFIGURATION_SET;
+ process.env.APP_ENV='synthetic';process.env.APP_ORIGIN='http://127.0.0.1:3000';process.env.AUTH_TOKEN_KEY='synthetic-token-key-for-tests-32-chars';process.env.SCHEDULER_SECRET='synthetic-scheduler-for-tests-32-chars';delete process.env.NEANDER_EMAIL_FROM;delete process.env.AWS_SES_CONFIGURATION_SET;
  const password='Synthetic-test-password!';const company='workflow-company',other='workflow-isolation';
  const at=(offset:number)=>new Date(clock+offset*86400000).toISOString();
  const command=<T=unknown>(actor:Actor,name:string,input:Record<string,unknown>={})=>operation(actor,name,input) as Promise<T>;
@@ -51,9 +51,15 @@ async function main(){
  const snapshot=(cookie:string)=>getWorkspace(req('/api/workspace',cookie)).then(async r=>{assert.equal(r.status,200);return r.json();});
  try{
  await migrate(db,{migrationsFolder:'drizzle'});
- const hrCookie=await setup({setupKey:process.env.HR_SETUP_KEY,company,companyName:'Workflow company',email:'hr@workflow.test',name:'HR Owner',password});
+ const hrCookie=await setup({code:'fictional-publisher-link',company,companyName:'Workflow company',email:'hr@workflow.test',name:'HR Owner',password});
  const hr=await actorFromToken(hrCookie);
- const otherCookie=await setup({setupKey:process.env.HR_SETUP_KEY,company:other,companyName:'Isolation company',email:'hr@isolation.test',name:'Isolation HR',password});const foreign=await actorFromToken(otherCookie);
+ await fail(()=>setup({code:'fictional-publisher-link',company:other,companyName:'Isolation company',email:'hr@isolation.test',name:'Isolation HR',password}),'WORKSPACE_EXISTS');
+ const foreignPerson={id:'existing-isolated-hr',name:'Isolation HR',email:'hr@isolation.test',team:'People',title:'HR Administrator',managerId:null,role:'hr_admin' as const,active:true,passwordHash:'',managedUid:'existing-isolated-uid',authVersion:0};
+ nativeAccounts.set(foreignPerson.email,{uid:foreignPerson.managedUid,email:foreignPerson.email,password});
+ await db.insert(schema.companies).values({id:other,name:'Isolation company'});
+ await db.insert(schema.people).values({companyId:other,id:foreignPerson.id,data:foreignPerson});
+ const otherCookie=await login({company:other,email:foreignPerson.email,password});
+ const foreign=await actorFromToken(otherCookie);
  const csv='email,full_name,team,title,manager_email,role,active\nmanager@workflow.test,Morgan Manager,Product,Lead,,manager,true\nalex@workflow.test,Alex Author,Product,Specialist,manager@workflow.test,employee,true\nblair@workflow.test,Blair Peer,Product,Specialist,manager@workflow.test,employee,true\ncasey@workflow.test,Casey Peer,Product,Specialist,manager@workflow.test,employee,true\ndrew@workflow.test,Drew Peer,Product,Specialist,manager@workflow.test,employee,true';
  let preview=await command<any>(hr,'people.preview',{csv});assert.equal(preview.errors.length,0);
  await command(hr,'people.apply',{csv,directoryVersion:preview.directoryVersion});await fail(async()=>command(hr,'people.apply',{csv,directoryVersion:preview.directoryVersion}),'REVISION_CONFLICT');
@@ -179,10 +185,8 @@ async function main(){
  await db.insert(schema.throttles).values([
    {key:digest('login:client:2001:db8:1:2'),count:300,expires},
    {key:digest('recover:client:2001:db8:1:2'),count:100,expires},
-   {key:digest('setup:client:2001:db8:1:2'),count:5,expires},
  ]);
  assert.equal((await authRequest('login',otherCredentials,limitedClient)).status,429);
- assert.equal((await authRequest('setup',{},limitedClient)).status,429);
  const resetInput={company,email:person('alex').email};
  const recoveryHeaders=(client:string)=>req('/api/auth/recover',undefined,resetInput,client).headers;
  assert.equal(await fallbackCount(fallbackBuckets[1])??0,0);
@@ -193,9 +197,6 @@ async function main(){
  const otherLogin=await authRequest('login',otherCredentials,unrelatedClient);
  assert.equal(otherLogin.status,200);assert.ok(otherLogin.headers.get('set-cookie')?.includes('HttpOnly'));
  const reset=await recover(resetInput,recoveryHeaders(unrelatedClient));assert.ok(reset.syntheticLink);
- const unrelatedSetup={setupKey:process.env.HR_SETUP_KEY,company:'workflow-setup',companyName:'Setup company',email:'hr@setup.test',name:'Setup HR',password};
- assert.equal((await authRequest('setup',unrelatedSetup,unrelatedClient)).status,200);
- assert.equal((await authRequest('setup',unrelatedSetup,limitedClient)).status,409);
  delete process.env.AUTH_TRUST_PROXY_CLIENT_IP;
  const csrfRejected=await postWorkspace(new NextRequest('http://127.0.0.1:3000/api/workspace',{method:'POST',body:JSON.stringify({command:'reminders'}),headers:{cookie:`lattice_session=${hrCookie}`}}));assert.equal(csrfRejected.status,403);
  const resetToken=new URL(reset.syntheticLink,'http://local').searchParams.get('token')!;
