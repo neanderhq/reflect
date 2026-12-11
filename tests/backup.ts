@@ -18,11 +18,11 @@ import { GET as getBackup } from '../app/api/backup/route';
 
 test('HR company export restores into an empty database without secrets', async()=>{
  useIdentityFixture();
- process.env.APP_ENV='synthetic';process.env.APP_ORIGIN='http://127.0.0.1:3000';process.env.AUTH_TOKEN_KEY='synthetic-token-key-for-tests-32-chars';process.env.HR_SETUP_KEY='synthetic-setup-key-for-tests-32-chars';process.env.SCHEDULER_SECRET='synthetic-scheduler-for-tests-32-chars';delete process.env.DATABASE_URL;
+ process.env.APP_ENV='synthetic';process.env.APP_ORIGIN='http://127.0.0.1:3000';process.env.AUTH_TOKEN_KEY='synthetic-token-key-for-tests-32-chars';process.env.SCHEDULER_SECRET='synthetic-scheduler-for-tests-32-chars';delete process.env.DATABASE_URL;
  const folder=await mkdtemp(join(tmpdir(),'lattice-backup-'));
  const source=new PGlite(join(folder,'source'));const db=drizzle(source,{schema});await migrate(db,{migrationsFolder:'drizzle'});setTestDb(db as unknown as Database);
  try{
-  const cookie=await setup({setupKey:process.env.HR_SETUP_KEY,company:'backup-co',companyName:'Backup Co',email:'hr@backup.test',name:'HR Owner',password:'Synthetic-test-password!'});
+  const cookie=await setup({code:'fictional-publisher-link',company:'backup-co',companyName:'Backup Co',email:'hr@backup.test',name:'HR Owner',password:'Synthetic-test-password!'});
   const actor=await actorFromToken(cookie);
   await operation(actor,'template',{name:'Self 2026',type:'self',role:'all',questions:[{kind:'written',text:'Results?',required:true}]});
   const res=await getBackup(new NextRequest('http://127.0.0.1:3000/api/backup',{headers:{origin:'http://127.0.0.1:3000',cookie:`lattice_session=${cookie}`}}));

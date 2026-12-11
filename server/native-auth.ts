@@ -24,8 +24,7 @@ async function optional(find: () => Promise<Identity>) {
   catch (error) { if (code(error) === 'auth/user-not-found') return undefined; throw error; }
 }
 
-export function identities(): IdentityService {
-  if (fixture) return fixture;
+export function nativeProvider() {
   requireThat(nativeAuthConfigured(), 'MANAGED_SIGN_IN_UNAVAILABLE', 503);
   const projectId = process.env.NEANDER_AUTH_PROJECT_ID!;
   const tenantId = process.env.NEANDER_AUTH_TENANT_ID!;
@@ -34,12 +33,19 @@ export function identities(): IdentityService {
   const emulator = process.env.FIREBASE_AUTH_EMULATOR_HOST;
   const endpoint = emulator ? `http://${emulator}/identitytoolkit.googleapis.com` : 'https://identitytoolkit.googleapis.com';
   const apiKey = encodeURIComponent(process.env.NEANDER_AUTH_API_KEY!);
-  const passwordRequest = (operation: 'signInWithPassword' | 'signUp', address: string, password: string) =>
+  const request = (operation: string, body: Record<string, unknown>) =>
     fetch(`${endpoint}/v1/accounts:${operation}?key=${apiKey}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: address, password, tenantId, returnSecureToken: true }),
+      body: JSON.stringify({ ...body, tenantId, returnSecureToken: true }),
       signal: AbortSignal.timeout(8000), redirect: 'error',
     });
+  return { auth, request, projectId, tenantId, emulator };
+}
+
+export function identities(): IdentityService {
+  if (fixture) return fixture;
+  const { auth, request } = nativeProvider();
+  const passwordRequest = (operation: string, email: string, password: string) => request(operation, { email, password });
   return {
     async authenticate(address, password) {
       const response = await passwordRequest('signInWithPassword', address, password);

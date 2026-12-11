@@ -27,7 +27,7 @@ async function main(){
  await persistState(tx as unknown as Database,company,emptyState(),s);});console.log(`${company}: synthetic fixtures created`);
  }
  // Generate local server secrets without printing them; preserve every existing setting.
- let additions='';for(const key of ['AUTH_TOKEN_KEY','HR_SETUP_KEY','SCHEDULER_SECRET'])if(!new RegExp(`^\\s*${key}\\s*=`,'m').test(local)&&!process.env[key])additions+=`${key}=${randomBytes(32).toString('hex')}\n`;
+ let additions='';for(const key of ['AUTH_TOKEN_KEY','SCHEDULER_SECRET'])if(!new RegExp(`^\\s*${key}\\s*=`,'m').test(local)&&!process.env[key])additions+=`${key}=${randomBytes(32).toString('hex')}\n`;
  if(additions)await appendFile('.env.local','\n# Synthetic local server secrets\n'+additions,{mode:0o600});
  console.log('Synthetic seed ready. Existing data preserved. Login instructions: docs/handover.md. No email sent.');
  }finally{await client.close();releasePgliteLock(folder);}

@@ -26,19 +26,19 @@ async function main(){
  }
  const saved={...process.env};
  try{
-  process.env.APP_ORIGIN='example.com/';process.env.AUTH_TOKEN_KEY='a'.repeat(24);process.env.HR_SETUP_KEY='h'.repeat(32);process.env.SCHEDULER_SECRET='s'.repeat(24);
-  assert.equal(appOrigin(),'https://example.com');assert.deepEqual(runtimeReadiness(),{APP_ORIGIN:true,AUTH_TOKEN_KEY:true,HR_SETUP_KEY:true,SCHEDULER_SECRET:true});
+  process.env.APP_ORIGIN='example.com/';process.env.AUTH_TOKEN_KEY='a'.repeat(24);process.env.SCHEDULER_SECRET='s'.repeat(24);
+  assert.equal(appOrigin(),'https://example.com');assert.deepEqual(runtimeReadiness(),{APP_ORIGIN:true,AUTH_TOKEN_KEY:true,SCHEDULER_SECRET:true});
   csrf(new NextRequest('https://example.com/api/auth/login',{headers:{origin:'https://example.com','x-lattice-request':'1'}}));
   assert.match(sessionResponse('test').headers.get('set-cookie')||'',/Secure/i);assert.equal(unseal(seal('test')),'test');
-  for(const [key,length] of [['AUTH_TOKEN_KEY',23],['HR_SETUP_KEY',31],['SCHEDULER_SECRET',23]] as const){const old=process.env[key];process.env[key]='x'.repeat(length);assert.equal(runtimeReadiness()[key],false);process.env[key]=old;}
+  for(const [key,length] of [['AUTH_TOKEN_KEY',23],['SCHEDULER_SECRET',23]] as const){const old=process.env[key];process.env[key]='x'.repeat(length);assert.equal(runtimeReadiness()[key],false);process.env[key]=old;}
   for (const origin of ['http://127.0.0.1:8080', 'http://localhost:3000']) { process.env.APP_ORIGIN = origin; assert.equal(runtimeReadiness().APP_ORIGIN, true); }
   for(const origin of ['http://example.com','https://example.com/path','https://user@example.com','']){process.env.APP_ORIGIN=origin;assert.equal(runtimeReadiness().APP_ORIGIN,false);}
-  process.env.APP_ORIGIN='example.com/';process.env.AUTH_TOKEN_KEY='secret-too-short';const result=health();assert.equal(result.status,200);const payload=await result.json();assert.deepEqual(payload,{status:'ok',runtime:{APP_ORIGIN:true,AUTH_TOKEN_KEY:false,HR_SETUP_KEY:true,SCHEDULER_SECRET:true}});assert.ok(!JSON.stringify(payload).includes('secret-too-short'));
+  process.env.APP_ORIGIN='example.com/';process.env.AUTH_TOKEN_KEY='secret-too-short';const result=health();assert.equal(result.status,200);const payload=await result.json();assert.deepEqual(payload,{status:'ok',runtime:{APP_ORIGIN:true,AUTH_TOKEN_KEY:false,SCHEDULER_SECRET:true}});assert.ok(!JSON.stringify(payload).includes('secret-too-short'));
  }finally{process.env=saved;}
- const clean={...process.env,DATABASE_URL:'',APP_ENV:'synthetic',PGLITE_DIR:'.pglite',AUTH_TOKEN_KEY:'',HR_SETUP_KEY:'',SCHEDULER_SECRET:'',APP_ORIGIN:''};
- const configured={...clean,NODE_ENV:'production' as const,DATABASE_URL:'postgresql://unused.invalid/test',APP_ORIGIN:'example.com/',AUTH_TOKEN_KEY:'a'.repeat(24),HR_SETUP_KEY:'h'.repeat(32),SCHEDULER_SECRET:'s'.repeat(24)};
+ const clean={...process.env,DATABASE_URL:'',APP_ENV:'synthetic',PGLITE_DIR:'.pglite',AUTH_TOKEN_KEY:'',SCHEDULER_SECRET:'',APP_ORIGIN:''};
+ const configured={...clean,NODE_ENV:'production' as const,DATABASE_URL:'postgresql://unused.invalid/test',APP_ORIGIN:'example.com/',AUTH_TOKEN_KEY:'a'.repeat(24),SCHEDULER_SECRET:'s'.repeat(24)};
  const valid=spawnSync(process.execPath,['--import','tsx',process.argv[1],'valid'],{env:configured,encoding:'utf8'});assert.equal(valid.status,0,valid.stderr);
- for(const [key,length] of [['AUTH_TOKEN_KEY',23],['HR_SETUP_KEY',31],['SCHEDULER_SECRET',23]] as const){const result=spawnSync(process.execPath,['--import','tsx',process.argv[1],'child','RUNTIME_SECRETS_NOT_CONFIGURED'],{env:{...configured,[key]:'x'.repeat(length)},encoding:'utf8'});assert.equal(result.status,0,result.stderr);}
+ for(const [key,length] of [['AUTH_TOKEN_KEY',23],['SCHEDULER_SECRET',23]] as const){const result=spawnSync(process.execPath,['--import','tsx',process.argv[1],'child','RUNTIME_SECRETS_NOT_CONFIGURED'],{env:{...configured,[key]:'x'.repeat(length)},encoding:'utf8'});assert.equal(result.status,0,result.stderr);}
  for(const [env,expected] of [
   [{...clean,NODE_ENV:'production'},'DATABASE_NOT_CONFIGURED'],
   [{...clean,NODE_ENV:'production',DATABASE_URL:'postgresql://unused.invalid/test'},'RUNTIME_SECRETS_NOT_CONFIGURED'],
@@ -62,7 +62,7 @@ async function main(){
  console.log('PASS: isolated runtime processes reject production PGlite, missing production secrets, outside-worktree synthetic storage and unconfigured persistence; a second PGlite opener gets PGLITE_LOCKED and stale locks are reclaimed. No database connections attempted.');
 }
 if(process.argv[2]==='child'){
- try{getDb();process.exitCode=2;}catch(error){assert.equal(error instanceof Error?error.message:'',process.argv[3]);if(process.argv[3]==='RUNTIME_SECRETS_NOT_CONFIGURED')assert.match(String((error as {details?:unknown}).details),/HR_SETUP_KEY must be at least 32 characters/);}
+ try{getDb();process.exitCode=2;}catch(error){assert.equal(error instanceof Error?error.message:'',process.argv[3]);if(process.argv[3]==='RUNTIME_SECRETS_NOT_CONFIGURED')assert.match(String((error as {details?:unknown}).details),/generated authentication and scheduler keys/);}
 }else if(process.argv[2]==='valid'){
  assert.ok(getDb());
 }else if(process.argv[2]==='startup'){
