@@ -1,16 +1,24 @@
 'use client';
 
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { safeRedirect } from '@/lib/safe-redirect';
 import { Layers3 } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 
 type Mode = 'login' | 'recover' | 'setup-link' | 'setup' | 'redeem';
-const headings = { login: 'Sign in', recover: 'Recover access', 'setup-link': 'Set up a workspace', setup: 'Create your workspace', redeem: 'Set a password' };
+const headings = { login: 'Welcome back', recover: 'Recover access', 'setup-link': 'Set up a workspace', setup: 'Create your workspace', redeem: 'Set a password' };
+const submitLabels = { ...headings, login: 'Sign in', 'setup-link': 'Send sign-in link' };
+const descriptions = {
+  login: 'Sign in to your Reflect workspace.',
+  recover: 'Enter your workspace ID and email to get a reset link.',
+  'setup-link': 'Use the email address you published with in Neander.',
+  setup: 'Use the email that received the link and choose a password for your HR administrator account.',
+  redeem: '',
+};
 
 export default function Login() {
   const title = useRef<HTMLHeadingElement>(null);
@@ -90,41 +98,43 @@ export default function Login() {
     setPublisherCode('');
     setMode(next);
   }
+  const field = (id: string, label: string, input: ReactNode, aside?: ReactNode) => <div className="login-field">
+    <div className="login-label-row"><Label htmlFor={id}>{label}</Label>{aside}</div>{input}
+  </div>;
   return <main className="login-shell">
-    <div className="brand"><span className="brand-symbol"><Layers3 size={24}/></span> Reflect</div>
-    <Card>
-      <CardHeader><CardTitle><h1 ref={title} tabIndex={-1} className="text-2xl font-semibold tracking-tight">{headings[mode]}</h1></CardTitle>
-        {mode==='setup-link'&&<p className="text-sm text-muted-foreground">Use the email address you published with in Neander.</p>}
-        {mode==='setup'&&<p className="text-sm text-muted-foreground">Use the email that received the link and choose a password for your HR administrator account.</p>}
-        {mode==='redeem'&&<p className="text-sm text-muted-foreground">{link.kind==='invite'?'Set your password to join your Reflect workspace.':'Choose a new password for your Reflect account.'}</p>}</CardHeader>
-      <CardContent>
-        <form className="form-stack" method="post" onSubmit={submit}>
+    <div className="login-column">
+      <div className="login-brand"><span className="brand-symbol"><Layers3 size={24}/></span>Reflect</div>
+      <Card className="login-card">
+        <div className="login-header">
+          <h1 ref={title} tabIndex={-1}>{headings[mode]}</h1>
+          <p>{mode==='redeem'?(link.kind==='invite'?'Set your password to join your Reflect workspace.':'Choose a new password for your Reflect account.'):descriptions[mode]}</p>
+        </div>
+        <form className="login-form" method="post" onSubmit={submit}>
           {mode !== 'redeem' && <>
-            {mode !== 'setup-link' && <><Label htmlFor="company">Workspace ID</Label><Input id="company" name="company" required autoComplete="organization"/></>}
-            <Label htmlFor="email">Email</Label><Input id="email" name="email" type="email" required autoComplete="username"/>
+            {mode !== 'setup-link' && field('company', 'Workspace ID', <Input id="company" name="company" required autoComplete="organization"/>)}
+            {field('email', 'Email', <Input id="email" name="email" type="email" required autoComplete="username"/>)}
           </>}
           {mode === 'setup' && <>
-            <Label htmlFor="companyName">Company name</Label><Input id="companyName" name="companyName" required/>
-            <Label htmlFor="name">Your name</Label><Input id="name" name="name" autoComplete="name" required/>
+            {field('companyName', 'Company name', <Input id="companyName" name="companyName" required/>)}
+            {field('name', 'Your name', <Input id="name" name="name" autoComplete="name" required/>)}
           </>}
-          {mode !== 'recover' && mode !== 'setup-link' && <>
-            <Label htmlFor="password">Password</Label><Input id="password" name="password" type="password"
-              minLength={12} maxLength={256} required autoComplete={mode === 'login' ? 'current-password' : 'new-password'}/>
-          </>}
+          {mode !== 'recover' && mode !== 'setup-link' && field('password', 'Password',
+            <Input id="password" name="password" type="password" minLength={12} maxLength={256} required autoComplete={mode === 'login' ? 'current-password' : 'new-password'}/>,
+            mode === 'login' && <button type="button" className="login-forgot" onClick={() => navigate('recover')}>Forgot password?</button>)}
           {(error || notice) && <div ref={feedback} tabIndex={-1}>
             {error && <Alert variant="destructive" role="alert"><AlertDescription>{error}</AlertDescription></Alert>}
             {notice && <p role="status">{notice}</p>}
           </div>}
-          <Button type="submit" disabled={pending}>{pending ? 'Please wait…' : mode === 'setup-link' ? 'Send sign-in link' : headings[mode]}</Button>
+          <Button type="submit" className="login-submit" disabled={pending}>{pending ? 'Please wait…' : submitLabels[mode]}</Button>
         </form>
         <div className="login-options">
           {mode === 'login'
-            ? <><Button variant="link" onClick={() => navigate('recover')}>Forgot password</Button>
-              <Button variant="link" onClick={() => navigate('setup-link')}>Set up a new workspace</Button></>
-            : <Button variant="link" onClick={() => navigate('login')}>Back to sign in</Button>}
-          {mode==='setup'&&<Button variant="link" onClick={() => navigate('setup-link')}>Request a new sign-in link</Button>}
+            ? <Button variant="secondary" onClick={() => navigate('setup-link')}>Set up a new workspace</Button>
+            : <Button variant="secondary" onClick={() => navigate('login')}>Back to sign in</Button>}
+          {mode==='setup'&&<Button variant="ghost" onClick={() => navigate('setup-link')}>Request a new sign-in link</Button>}
         </div>
-      </CardContent>
-    </Card>
+      </Card>
+      <p className="login-footer">Thoughtful feedback. Clear next steps.</p>
+    </div>
   </main>;
 }
