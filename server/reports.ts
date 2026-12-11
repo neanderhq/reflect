@@ -15,7 +15,8 @@ export function reports(s:State,p:Person,filters:{cycleId?:string;team?:string;t
   const ratingAssignments=submitted.filter(a=>a.questions.some(q=>q.kind==='rating'&&typeof a.answers[q.id]==='number'));
   const ratingCohort=new Set(ratingAssignments.map(a=>a.subjectId)).size;
   const values=ratingAssignments.flatMap(a=>a.questions.filter(q=>q.kind==='rating'&&typeof a.answers[q.id]==='number').map(q=>Number(a.answers[q.id])));
-  const hidden=cohort<(c.minGroup||3);const hiddenRatings=hidden||ratingCohort<(c.minGroup||3);
+  const hidden=cohort<(c.minGroup||3);
+  const hiddenRatings=hidden||ratingCohort<(c.minGroup||3)||(p.role==='manager'&&type==='peer'&&!c.policy.peer.disclose);
   rows.push({cycle:c.name,cycleId:c.id,team,type,assigned:hidden?null:assignments.length,submitted:hidden?null:submitted.length,overdue:hidden?null:assignments.filter(a=>a.status!=='submitted'&&c.status==='open'&&Date.parse(c.reviewDue)<Date.now()).length,average:hiddenRatings||!values.length?null:Math.round(values.reduce((a,b)=>a+b,0)/values.length*100)/100,ratingCount:hiddenRatings?null:values.length,suppressed:hidden||hiddenRatings});
  }
  }return rows;

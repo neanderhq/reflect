@@ -127,8 +127,8 @@ test('closeout first releases are HR-only, revision-bound and all-or-nothing', a
     assert.ok(before.some(row => row.status === 'blocked' && row.reason === 'summary_missing'));
     const selection = before.flatMap(row => row.status === 'ready' ? [{ subjectId: row.subjectId, token: row.token }] : []);
     assert.deepEqual(selection.map(row => row.subjectId), ['blair', 'casey']);
-    const batch = (rows = selection, tenant = company, person = 'hr') =>
-      command<{ released: string[] }>(person, 'release.batch', { cycleId, selection: rows }, tenant);
+    const batch = (rows = selection, tenant = company, person = 'hr', confirmPeerOmission = false) =>
+      command<{ released: string[] }>(person, 'release.batch', { cycleId, selection: rows, confirmPeerOmission }, tenant);
     await assert.rejects(batch([], company, 'alex'), /FORBIDDEN/);
     await assert.rejects(batch([]), /INVALID_CLOSEOUT_SELECTION/);
     await assert.rejects(batch([selection[0], selection[0]]), /INVALID_CLOSEOUT_SELECTION/);
@@ -139,7 +139,10 @@ test('closeout first releases are HR-only, revision-bound and all-or-nothing', a
     assert.equal((await loadState(db, company)).notices.length, 0);
 
     const current = (await queue()).flatMap(row => row.status === 'ready' ? [{ subjectId: row.subjectId, token: row.token }] : []);
-    const writes = await Promise.allSettled([batch(current), batch(current)]);
+    await assert.rejects(batch(current), /PEER_OMISSION_CONFIRMATION_REQUIRED/);
+    assert.deepEqual((await loadState(db, company)).packets, initial.packets);
+    const confirm = () => batch(current, company, 'hr', true);
+    const writes = await Promise.allSettled([confirm(), confirm()]);
     const completed = writes.find(result => result.status === 'fulfilled');
     const rejected = writes.find(result => result.status === 'rejected');
     assert.equal(completed?.value.released.length, 2);
@@ -153,7 +156,8 @@ test('closeout first releases are HR-only, revision-bound and all-or-nothing', a
 
     const updatedSummary = after.summaries.find(s => s.cycleId === cycleId && s.subjectId === 'blair')!;
     const version2 = await command<{ id: string; version: number }>('hr', 'release', {
-      cycleId, subjectId: 'blair', revision: updatedSummary.revision, expectedVersion: 1,
+      cycleId, cycleRevision: after.cycles.find(c => c.id === cycleId)!.revision, subjectId: 'blair',
+      revision: updatedSummary.revision, expectedVersion: 1, confirmPeerOmission: true,
     });
     assert.equal(version2.version, 2);
     assert.equal((await queue()).find(row => row.subjectId === 'blair')?.status, 'released');

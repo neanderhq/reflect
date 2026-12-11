@@ -26,12 +26,13 @@ const order = ['ready', 'blocked', 'released', 'acknowledged'];
 
 export function CycleCloseout({ load, release }: {
   load: () => Promise<Queue>;
-  release: (selection: Selection[]) => Promise<void>;
+  release: (selection: Selection[], confirmPeerOmission: boolean) => Promise<void>;
 }) {
   const [queue, setQueue] = useState<Queue>();
   const rows = queue?.rows;
   const [selected, setSelected] = useState<string[]>([]);
   const [confirm, setConfirm] = useState(false);
+  const [confirmPeerOmission, setConfirmPeerOmission] = useState(false);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -61,6 +62,7 @@ export function CycleCloseout({ load, release }: {
 
   const ready = (rows ?? []).filter((row): row is Extract<Row, { status: 'ready' }> =>
     row.status === 'ready' && selected.includes(row.subjectId));
+  const hasPeerOmissions = ready.some(row => row.omitPeerFeedback);
 
   async function refreshQueue() {
     setBusy(true);
@@ -82,7 +84,7 @@ export function CycleCloseout({ load, release }: {
     setBusy(true);
     setError('');
     try {
-      await release(ready.map(({ subjectId, token }) => ({ subjectId, token })));
+      await release(ready.map(({ subjectId, token }) => ({ subjectId, token })), confirmPeerOmission);
       setSelected([]);
       setConfirm(false);
       setNotice(`Released ${ready.length} ${ready.length === 1 ? 'packet' : 'packets'}. The cycle stays open.`);
@@ -114,9 +116,14 @@ export function CycleCloseout({ load, release }: {
       <h3 className="font-semibold" ref={confirmation} tabIndex={-1}>Confirm first release</h3>
       <p className="text-sm text-muted-foreground">Each person will receive version 1 of their results. The cycle stays open so they can acknowledge.</p>
       <ul className="list-disc pl-5 space-y-1">{ready.map(row => <li key={row.subjectId}>{row.name}</li>)}</ul>
+      {hasPeerOmissions && <div className="space-y-2 text-sm">
+        <p>Reviewer names are hidden. To include feedback from nominated peers, enable reviewer names in Cycle settings.</p>
+        <label className="flex items-center gap-2"><input type="checkbox" checked={confirmPeerOmission}
+          onChange={event=>setConfirmPeerOmission(event.target.checked)}/> Omit nominated peer feedback from this release</label>
+      </div>}
       <div className="flex flex-wrap gap-2">
         <Button variant="outline" disabled={busy} onClick={() => { focusReview.current = true; setConfirm(false); }}>Back to queue</Button>
-        <Button disabled={busy} onClick={publish}>{busy ? 'Releasing…' : 'Confirm release'}</Button>
+        <Button disabled={busy || (hasPeerOmissions && !confirmPeerOmission)} onClick={publish}>{busy ? 'Releasing…' : 'Confirm release'}</Button>
       </div>
     </div> : <>
       {rows && <ul className="divide-y border-y" aria-label="Participant readiness">
@@ -139,7 +146,7 @@ export function CycleCloseout({ load, release }: {
       <div className="flex flex-wrap gap-2">
         <Button variant="outline" disabled={busy} onClick={refreshQueue}>Refresh queue</Button>
         {rows?.some(row => row.status === 'ready') && <Button ref={review} disabled={busy || needsRefresh || !ready.length}
-          onClick={() => { setNotice(''); setConfirm(true); }}>Review release ({ready.length})</Button>}
+          onClick={() => { setNotice(''); setConfirmPeerOmission(false); setConfirm(true); }}>Review release ({ready.length})</Button>}
       </div>
       {selected.length === 100 && <p className="text-sm text-muted-foreground">Release up to 100 packets per batch.</p>}
     </>}

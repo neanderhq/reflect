@@ -12,9 +12,33 @@ export async function passwordHash(value:unknown) {const password=validatePasswo
 export async function verifyPassword(password:unknown,hash:string) {if(typeof password!=='string'||password.length>256)return false;const [salt,key]=hash.split(':');const value=await scrypt(password,salt||'00000000000000000000000000000000',64) as Buffer;return !!key&&key.length===128&&timingSafeEqual(value,Buffer.from(key,'hex'));}
 export async function throttle(key:string,limit=10,windowMs=900000) {
  await waitForDbReady();
- const db=getDb(), hashed=digest(key), expires=new Date(Date.now()+windowMs);
- const [row]=await db.insert(throttles).values({key:hashed,count:1,expires}).onConflictDoUpdate({target:throttles.key,set:{count:sql`case when ${throttles.expires} < now() then 1 else ${throttles.count}+1 end`,expires:sql`case when ${throttles.expires} < now() then ${expires.toISOString()}::timestamptz else ${throttles.expires} end`}}).returning();
- requireThat(row.count<=limit,'RATE_LIMITED',429);
+ await consumeThrottle(getDb(),key,limit,windowMs);
+}
+export async function throttleRedemption(hash:string) {
+ await waitForDbReady();
+ await getDb().transaction(async transaction=>{
+  const db=transaction as unknown as Database;
+  await consumeThrottle(db,'redeem:'+hash,5);
+  await consumeThrottle(db,'global-redeem-live',100);
+ });
+}
+async function consumeThrottle(db:Database,key:string,limit:number,windowMs=900000) {
+ const hashed=digest(key), expires=new Date(Date.now()+windowMs);
+ const expired=sql`${throttles.expires} <= now()`;
+ const exhausted=sql`${throttles.expires} > now() and ${throttles.count} >= ${limit}`;
+ const [blocked]=await db.select({key:throttles.key}).from(throttles)
+  .where(and(eq(throttles.key,hashed),exhausted)).limit(1);
+ requireThat(!blocked,'RATE_LIMITED',429);
+ // Recheck under the upsert's row lock if two readers saw the same remaining slot.
+ const [row]=await db.insert(throttles).values({key:hashed,count:1,expires}).onConflictDoUpdate({
+  target:throttles.key,
+  setWhere:sql`${expired} or ${throttles.count} < ${limit}`,
+  set:{
+   count:sql`case when ${expired} then 1 else ${throttles.count}+1 end`,
+   expires:sql`case when ${expired} then ${expires.toISOString()}::timestamptz else ${throttles.expires} end`,
+  },
+ }).returning({key:throttles.key});
+ requireThat(row,'RATE_LIMITED',429);
 }
 export async function newSession(db:Database,actor:Actor,version:number) {const value=secret();await db.insert(sessions).values({hash:digest(value),companyId:actor.companyId,personId:actor.personId,version,expires:new Date(Date.now()+8*3600000)});return value;}
 export async function actorFromToken(value:string|undefined):Promise<Actor> {requireThat(value&&value.length<200,'UNAUTHENTICATED',401);await waitForDbReady();const [session]=await getDb().select().from(sessions).where(and(eq(sessions.hash,digest(value)),gt(sessions.expires,new Date())));requireThat(session,'UNAUTHENTICATED',401);

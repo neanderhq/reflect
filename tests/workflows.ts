@@ -4,13 +4,13 @@ import { join } from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
-import { eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { NextRequest } from 'next/server';
 import { PDFDocument, PDFArray, PDFRawStream, decodePDFRawStream } from 'pdf-lib';
 import { parse } from 'csv-parse/sync';
 import * as schema from '../server/schema';
 import { setTestDb, loadState, transaction, type Database } from '../server/db';
-import { type Actor, type Cycle, type Template, type Assignment, type Summary, type Packet, reviewTypes } from '../server/model';
+import { AppError, type Actor, type Cycle, type Template, type Assignment, type Summary, type Packet, reviewTypes } from '../server/model';
 import { operation } from '../server/service';
 import { login, setup, invite, recover, redeem, logout } from '../server/auth';
 import { actorFromToken, digest, newSession } from '../server/session';
@@ -41,7 +41,7 @@ async function main(){
  let client=new PGlite(join(folder,'source'));let db=drizzle(client,{schema});setTestDb(db as unknown as Database);
  const fetchBefore=globalThis.fetch;globalThis.fetch=async()=>{throw new Error('External network forbidden in workflow tests');};
  const dateNow=Date.now;let clock=dateNow();Date.now=()=>clock;
- process.env.APP_ENV='synthetic';process.env.APP_ORIGIN='http://127.0.0.1:3000';process.env.AUTH_TOKEN_KEY='synthetic-token-key-for-tests-32-chars';process.env.HR_SETUP_KEY='synthetic-setup-key-for-tests-32-chars';process.env.SCHEDULER_SECRET='synthetic-scheduler-for-tests-32-chars';delete process.env.NEANDER_EMAIL_FROM;delete process.env.AWS_SES_CONFIGURATION_SET;
+ process.env.APP_ENV='synthetic';process.env.APP_ORIGIN='http://127.0.0.1:3000';process.env.AUTH_TOKEN_KEY='synthetic-token-key-for-tests-32-chars';process.env.SCHEDULER_SECRET='synthetic-scheduler-for-tests-32-chars';delete process.env.NEANDER_EMAIL_FROM;delete process.env.AWS_SES_CONFIGURATION_SET;
  const password='Synthetic-test-password!';const company='workflow-company',other='workflow-isolation';
  const at=(offset:number)=>new Date(clock+offset*86400000).toISOString();
  const command=<T=unknown>(actor:Actor,name:string,input:Record<string,unknown>={})=>operation(actor,name,input) as Promise<T>;
@@ -51,9 +51,15 @@ async function main(){
  const snapshot=(cookie:string)=>getWorkspace(req('/api/workspace',cookie)).then(async r=>{assert.equal(r.status,200);return r.json();});
  try{
  await migrate(db,{migrationsFolder:'drizzle'});
- const hrCookie=await setup({setupKey:process.env.HR_SETUP_KEY,company,companyName:'Workflow company',email:'hr@workflow.test',name:'HR Owner',password});
+ const hrCookie=await setup({code:'fictional-publisher-link',company,companyName:'Workflow company',email:'hr@workflow.test',name:'HR Owner',password});
  const hr=await actorFromToken(hrCookie);
- const otherCookie=await setup({setupKey:process.env.HR_SETUP_KEY,company:other,companyName:'Isolation company',email:'hr@isolation.test',name:'Isolation HR',password});const foreign=await actorFromToken(otherCookie);
+ await fail(()=>setup({code:'fictional-publisher-link',company:other,companyName:'Isolation company',email:'hr@isolation.test',name:'Isolation HR',password}),'WORKSPACE_EXISTS');
+ const foreignPerson={id:'existing-isolated-hr',name:'Isolation HR',email:'hr@isolation.test',team:'People',title:'HR Administrator',managerId:null,role:'hr_admin' as const,active:true,passwordHash:'',managedUid:'existing-isolated-uid',authVersion:0};
+ nativeAccounts.set(foreignPerson.email,{uid:foreignPerson.managedUid,email:foreignPerson.email,password});
+ await db.insert(schema.companies).values({id:other,name:'Isolation company'});
+ await db.insert(schema.people).values({companyId:other,id:foreignPerson.id,data:foreignPerson});
+ const otherCookie=await login({company:other,email:foreignPerson.email,password});
+ const foreign=await actorFromToken(otherCookie);
  const csv='email,full_name,team,title,manager_email,role,active\nmanager@workflow.test,Morgan Manager,Product,Lead,,manager,true\nalex@workflow.test,Alex Author,Product,Specialist,manager@workflow.test,employee,true\nblair@workflow.test,Blair Peer,Product,Specialist,manager@workflow.test,employee,true\ncasey@workflow.test,Casey Peer,Product,Specialist,manager@workflow.test,employee,true\ndrew@workflow.test,Drew Peer,Product,Specialist,manager@workflow.test,employee,true';
  let preview=await command<any>(hr,'people.preview',{csv});assert.equal(preview.errors.length,0);
  await command(hr,'people.apply',{csv,directoryVersion:preview.directoryVersion});await fail(async()=>command(hr,'people.apply',{csv,directoryVersion:preview.directoryVersion}),'REVISION_CONFLICT');
@@ -62,20 +68,70 @@ async function main(){
  const revisedCsv=csv.replace('Drew Peer,Product,Specialist','Drew Peer,Product,Senior specialist');const updatePreview=await command<any>(hr,'people.preview',{csv:revisedCsv});await command(hr,'people.apply',{csv:revisedCsv,directoryVersion:updatePreview.directoryVersion});assert.equal((await state()).people.find(x=>x.email==='drew@workflow.test')!.title,'Senior specialist');
  const people=(await state()).people;const person=(email:string)=>people.find(p=>p.email===email+'@workflow.test')!;
  const actors:Record<string,Actor>={hr},cookies:Record<string,string>={hr:hrCookie};
- for(const who of ['manager','alex','blair','casey','drew']){
- const p=person(who);
- if (who==='drew') {
-   const expired=await invite(hr,{personId:p.id});
-   const expiredToken=new URL(expired.syntheticLink!,'http://local').searchParams.get('token')!;
-   await db.update(schema.tokens).set({expires:new Date(0)}).where(eq(schema.tokens.hash,digest(expiredToken)));
-   await fail(()=>redeem({token:expiredToken,kind:'invite',password}),'TOKEN_INVALID_OR_EXPIRED');
+ const invitePerson=(who:string)=>invite(hr,{personId:person(who).id});
+ const managerInvite=await invitePerson('manager');
+ const limitedInvite=await invitePerson('drew');
+ const limitedToken=new URL(limitedInvite.syntheticLink!,'http://local').searchParams.get('token')!;
+ for(let attempt=0;attempt<5;attempt++){
+   await assert.rejects(()=>redeem({token:limitedToken,kind:'invite',password:''}),(error:unknown)=>
+     error instanceof AppError&&error.code!=='RATE_LIMITED'&&error.code!=='TOKEN_INVALID_OR_EXPIRED');
  }
- const invitation=await invite(hr,{personId:p.id});assert.ok(invitation.syntheticLink);
- const token=new URL(invitation.syntheticLink!,'http://local').searchParams.get('token')!;
- const stored=(await db.select().from(schema.tokens).where(eq(schema.tokens.hash,digest(token))))[0];assert.ok(stored);assert.ok(!stored.sealed.includes(token));
- cookies[who]=await redeem({token,kind:'invite',password});actors[who]=await actorFromToken(cookies[who]);
- await fail(()=>redeem({token,kind:'invite',password}),'TOKEN_INVALID_OR_EXPIRED');
+ const redeemThroughRoute=(token:string)=>authRoute(req('/api/auth/redeem',undefined,{token,kind:'invite',password}),{params:Promise.resolve({action:'redeem'})});
+ const liveKey=digest('global-redeem-live');
+ const liveCount=async()=>(await db.select({count:schema.throttles.count}).from(schema.throttles).where(eq(schema.throttles.key,liveKey)))[0].count;
+ const beforeLimited=await liveCount();
+ const rejectedRedeem=await redeemThroughRoute(limitedToken);
+ assert.equal(rejectedRedeem.status,429);
+ assert.equal((await rejectedRedeem.json()).error,'RATE_LIMITED');
+ assert.equal(await liveCount(),beforeLimited);
+
+ const freshToken=new URL(managerInvite.syntheticLink!,'http://local').searchParams.get('token')!;
+ const freshKey=digest('redeem:'+digest(freshToken));
+ await db.update(schema.throttles).set({count:100}).where(eq(schema.throttles.key,liveKey));
+ for(let retry=0;retry<5;retry++)assert.equal((await redeemThroughRoute(freshToken)).status,429);
+ assert.equal((await db.select().from(schema.throttles).where(eq(schema.throttles.key,freshKey))).length,0);
+ await db.update(schema.throttles).set({expires:new Date(0)}).where(eq(schema.throttles.key,liveKey));
+
+ const activate=async(who:string,invitation:Awaited<ReturnType<typeof invite>>)=>{
+   assert.ok(invitation.syntheticLink);
+   const token=new URL(invitation.syntheticLink,'http://local').searchParams.get('token')!;
+   const stored=(await db.select().from(schema.tokens).where(eq(schema.tokens.hash,digest(token))))[0];assert.ok(stored);assert.ok(!stored.sealed.includes(token));
+   const redeemed=await redeemThroughRoute(token);
+   assert.equal(redeemed.status,200);
+   cookies[who]=redeemed.cookies.get('lattice_session')!.value;
+   actors[who]=await actorFromToken(cookies[who]);
+   return token;
+ };
+ for(const who of ['manager','alex','blair','casey']){
+   const token=await activate(who,who==='manager'?managerInvite:await invitePerson(who));
+   await fail(()=>redeem({token,kind:'invite',password}),'TOKEN_INVALID_OR_EXPIRED');
  }
+ const expired=await invitePerson('drew');
+ const expiredToken=new URL(expired.syntheticLink!,'http://local').searchParams.get('token')!;
+ await db.update(schema.tokens).set({expires:new Date(0)}).where(eq(schema.tokens.hash,digest(expiredToken)));
+ await fail(()=>redeem({token:expiredToken,kind:'invite',password}),'TOKEN_INVALID_OR_EXPIRED');
+
+ const admissionKey=digest('global-redeem');
+ const admission={count:99,expires:new Date(dateNow()+900000)};
+ await db.insert(schema.throttles).values({key:admissionKey,...admission})
+   .onConflictDoUpdate({target:schema.throttles.key,set:admission});
+ const throttleKeys=async()=>(await db.select({key:schema.throttles.key}).from(schema.throttles)).map(row=>row.key).sort();
+ const keysBefore=await throttleKeys();
+ await fail(()=>redeem({token:'unknown-invite',kind:'invite',password}),'TOKEN_INVALID_OR_EXPIRED');
+ const admissionRow=async()=>(await db.select({count:schema.throttles.count,tuple:sql<string>`ctid::text`})
+   .from(schema.throttles).where(eq(schema.throttles.key,admissionKey)))[0];
+ const saturated=await admissionRow();
+ assert.equal(saturated.count,100);
+ const limitedRequests=await Promise.all(['unknown-reset','another-unknown-invite'].map(token=>redeemThroughRoute(token)));
+ for(const response of limitedRequests){
+   assert.equal(response.status,429);
+   assert.equal((await response.json()).error,'RATE_LIMITED');
+ }
+ assert.deepEqual(await admissionRow(),saturated);
+ assert.deepEqual(await throttleKeys(),keysBefore);
+
+ const drewToken=await activate('drew',await invitePerson('drew'));
+ assert.deepEqual(await admissionRow(),saturated);
  const alex=actors.alex,manager=actors.manager;
  await fail(()=>login({company,email:person('alex').email,role:'manager',password}),'INVALID_CREDENTIALS');
  const throttledLogin=async(email:string)=>authRoute(req('/api/auth/login',undefined,{company,email,password:'wrong-password'}),{params:Promise.resolve({action:'login'})});
@@ -87,6 +143,9 @@ async function main(){
  const csrfRejected=await postWorkspace(new NextRequest('http://127.0.0.1:3000/api/workspace',{method:'POST',body:JSON.stringify({command:'reminders'}),headers:{cookie:`lattice_session=${hrCookie}`}}));assert.equal(csrfRejected.status,403);
  const reset=await recover({company,email:person('alex').email});const resetToken=new URL(reset.syntheticLink!,'http://local').searchParams.get('token')!;
  cookies.alex=await redeem({token:resetToken,kind:'reset',password});actors.alex=await actorFromToken(cookies.alex);
+ // Leave one unresolved attempt for the one-use assertion after both live redemptions.
+ await db.update(schema.throttles).set({count:99}).where(eq(schema.throttles.key,admissionKey));
+ await fail(()=>redeem({token:drewToken,kind:'invite',password}),'TOKEN_INVALID_OR_EXPIRED');
  assert.equal((await getWorkspace(req('/api/workspace',cookies.manager))).status,200);assert.equal((await getWorkspace(req('/api/workspace',cookies.alex))).status,200);
  assert.deepEqual(await recover({company,email:'absent@workflow.test'}),{ok:true});
  const expiredSession=await newSession(db as unknown as Database,{companyId:company,personId:hr.personId},0);await db.update(schema.sessions).set({expires:new Date(0)}).where(eq(schema.sessions.hash,digest(expiredSession)));assert.equal((await getWorkspace(req('/api/workspace',expiredSession))).status,401);
@@ -175,13 +234,40 @@ async function main(){
  let live=(await state()).cycles[0];await command(hr,'cycle.update',{id:cycle.id,revision:live.revision,minGroup:4});const suppressed=await (await getExport(req(`/api/export?cycle=${cycle.id}&team=Product&type=self`,cookies.manager))).json();assert.equal(suppressed[0].average,null);
  for(const format of ['csv','pdf']){const res=await getExport(req(`/api/export?cycle=${cycle.id}&team=Product&type=self&format=${format}`,cookies.manager));const text=format==='pdf'?await pdfText(new Uint8Array(await res.arrayBuffer())):await res.text();assert.ok(text.includes('Suppressed'));assert.ok(!text.includes('Average: 3 / 5'));}
  live=(await state()).cycles[0];const policy=structuredClone(live.policy);policy.self.include=false;
+ policy.peer.include=true;
+ policy.peer.disclose=false;
  await command(hr,'cycle.update',{id:cycle.id,revision:live.revision,minGroup:3,policy});
+ await transaction(company,state=>{
+   const reviewed=state.assignments.find(a=>a.type==='peer'&&a.subjectId===person('alex').id&&a.status==='submitted')!;
+   assert.ok(reviewed);
+   for(const [subject,author,score] of [['blair','casey',3],['casey','drew',5]] as const) {
+     const extra=structuredClone(reviewed);
+     state.assignments.push({...extra,id:crypto.randomUUID(),subjectId:person(subject).id,authorId:person(author).id,
+       answers:{...extra.answers,[extra.questions.find(q=>q.kind==='rating')!.id]:score}});
+   }
+ });
+ const peerExport=`/api/export?cycle=${cycle.id}&team=Product&type=peer`;
+ const [managerPeer]=await (await getExport(req(peerExport,cookies.manager))).json();
+ assert.equal(managerPeer.submitted,3);
+ assert.equal(managerPeer.average,null);
+ assert.equal(managerPeer.ratingCount,null);
+ const [hrPeerReport]=await (await getExport(req(peerExport,hrCookie))).json();
+ assert.equal(hrPeerReport.average,3);
+ assert.equal(hrPeerReport.ratingCount,3);
+ const [managerPeerCsv]=parse(await (await getExport(req(peerExport+'&format=csv',cookies.manager))).text(),{columns:true}) as Record<string,string>[];
+ assert.equal(managerPeerCsv['Average (1–5)'],'Suppressed');
+ assert.equal(managerPeerCsv['Rating count'],'Suppressed');
  for(const cookie of [cookies.manager,hrCookie]){
  assert.deepEqual(await (await getExport(req(`/api/export?cycle=${cycle.id}&type=self`,cookie))).json(),[]);
  const text=await pdfText(new Uint8Array(await (await getExport(req(`/api/export?cycle=${cycle.id}&type=self&format=pdf`,cookie))).arrayBuffer()));assert.ok(!text.includes('Acceptance cycle /'));
  const records=parse(await (await getExport(req(`/api/export?cycle=${cycle.id}&type=self&format=csv`,cookie))).text(),{columns:true});assert.equal(records.length,0);
  }
  const managerData=await snapshot(cookies.manager);assert.ok(managerData.feedback.every((f:any)=>f.feedback.filter((x:any)=>x.type==='peer'||x.type==='upward').every((x:any)=>!('authorName' in x))));
+ const approvedNomination={...nomination,status:'approved'};
+ assert.deepEqual(managerData.nominations.find((item:typeof nomination)=>item.id===nomination.id),approvedNomination);
+ const managerFeedback=managerData.feedback.find((item:Pick<Packet,'cycleId'|'subjectId'|'feedback'>)=>item.cycleId===cycle.id&&item.subjectId===person('alex').id) as Pick<Packet,'feedback'>|undefined;
+ assert.ok(managerFeedback);
+ assert.ok(!managerFeedback.feedback.some(f=>f.type==='peer'));
  assert.ok((await snapshot(cookies.alex)).summaries.length===0);assert.ok((await snapshot(cookies.alex)).packets.length===0);assert.equal((await snapshot(otherCookie)).assignments.length,0);
  await fail(async()=>command(foreign,'review.save',{id:a.id,revision:0,answers:{}}),'NOT_FOUND');
  assert.deepEqual(await (await getExport(req(`/api/export?cycle=${cycle.id}`,otherCookie))).json(),[]);
@@ -192,12 +278,60 @@ async function main(){
  await command(hr,'calibrate',{id:summary.id,revision:summary.revision,rating:4,reason:'Evidence across projects'});
  summary=(await state()).summaries[0];assert.equal(summary.originalRating,3);assert.equal(summary.rating,4);const calibration=(await state()).audits.find(x=>x.action==='summary.calibrated')!;assert.deepEqual(calibration.before,{rating:3,originalRating:3,reason:''});assert.deepEqual(calibration.after,{rating:4,originalRating:3,reason:'Evidence across projects'});
  assert.ok(!JSON.stringify(await snapshot(cookies.alex)).includes('PRIVATE_MANAGER_SUMMARY'));
- await fail(async()=>command(hr,'release',{cycleId:cycle.id,subjectId:person('alex').id,revision:summary.revision,expectedVersion:0}),'RELEASE_NOT_DUE');
+ const releaseArgs={cycleId:cycle.id,cycleRevision:(await state()).cycles[0].revision,subjectId:person('alex').id,revision:summary.revision,expectedVersion:0};
+ await fail(()=>command(hr,'release',releaseArgs),'RELEASE_NOT_DUE');
  clock=Date.parse((await state()).cycles[0].releaseDate)+1;
- const packet=await command<Packet>(hr,'release',{cycleId:cycle.id,subjectId:person('alex').id,revision:summary.revision,expectedVersion:0});assert.equal(packet.version,1);assert.ok(!packet.feedback.some(f=>f.type==='self'));assert.ok(packet.feedback.filter(f=>f.type==='peer').every(f=>!f.authorName));
+ await fail(async()=>command(actors.blair,'review.save',{id:(await state()).assignments.find(a=>a.authorId===person('blair').id)!.id,revision:1,answers:{}}),'PHASE_DEADLINE_PASSED');
+ const closeout=await command<{rows:{subjectId:string;token?:string;omitPeerFeedback?:boolean}[]}>(hr,'cycle.closeout',{cycleId:cycle.id});
+ const ready=closeout.rows.find(row=>row.subjectId===person('alex').id);
+ assert.ok(ready?.token&&ready.omitPeerFeedback);
+ await fail(()=>command(hr,'release.batch',{cycleId:cycle.id,selection:[{subjectId:ready.subjectId,token:ready.token}]}),'PEER_OMISSION_CONFIRMATION_REQUIRED');
+ await fail(()=>command(hr,'release',releaseArgs),'PEER_OMISSION_CONFIRMATION_REQUIRED');
+ assert.deepEqual((await snapshot(hrCookie)).peerReleaseOmissions,[{cycleId:cycle.id,subjectId:person('alex').id}]);
+ const packet=await command<Packet>(hr,'release',{...releaseArgs,confirmPeerOmission:true});
+ assert.equal(packet.version,1);
+ assert.ok(packet.peerFeedbackOmitted);
+ assert.ok(!packet.feedback.some(f=>f.type==='self'||f.type==='peer'));
+ const historicalPeer={type:'peer' as const,answers:[{question:'How was the project?',value:'Fictional historical peer feedback'}]};
+ const historicalPacket={...packet,feedback:[...packet.feedback,historicalPeer]};
+ delete historicalPacket.peerFeedbackOmitted;
+ const packetKey=and(eq(schema.packets.companyId,company),eq(schema.packets.id,packet.id));
+ await db.update(schema.packets).set({data:historicalPacket}).where(packetKey);
+ const readStoredPacket=async()=>(await db.select({data:schema.packets.data}).from(schema.packets).where(packetKey))[0].data;
+ assert.deepEqual((await readStoredPacket()).feedback.find(f=>f.type==='peer'),historicalPeer);
+ const recipientView=await snapshot(cookies.alex);
+ assert.deepEqual(recipientView.nominations,[approvedNomination]);
+ const releasedPacket:Packet|undefined=recipientView.packets.find((item:Packet)=>item.id===packet.id);
+ assert.ok(releasedPacket);
+ assert.ok(!releasedPacket.feedback.some(f=>f.type==='peer'));
+ assert.equal(releasedPacket.peerFeedbackOmitted,true);
+ const managerReleasedPacket:Packet|undefined=(await snapshot(cookies.manager)).packets.find((item:Packet)=>item.id===packet.id);
+ assert.ok(managerReleasedPacket);
+ assert.ok(!managerReleasedPacket.feedback.some(f=>f.type==='peer'));
+ assert.equal(managerReleasedPacket.peerFeedbackOmitted,true);
+ assert.deepEqual(await readStoredPacket(),historicalPacket);
+ const hrView=await snapshot(hrCookie);
+ const hrPeer=hrView.submittedFeedback.find((item:Assignment)=>item.cycleId===cycle.id&&item.subjectId===packet.subjectId&&item.type==='peer');
+ assert.equal(hrPeer?.authorId,person('blair').id);
+ assert.equal(hrPeer?.authorName,person('blair').name);
  await command(actors.alex,'acknowledge',{id:packet.id});await command(actors.alex,'acknowledge',{id:packet.id});assert.equal((await state()).acknowledgments.length,1);
- await fail(async()=>command(hr,'release',{cycleId:cycle.id,subjectId:person('alex').id,revision:summary.revision,expectedVersion:0}),'PACKET_VERSION_CONFLICT');
- await command(hr,'release',{cycleId:cycle.id,subjectId:person('alex').id,revision:summary.revision,expectedVersion:1});assert.equal((await snapshot(cookies.alex)).packets.length,2);
+ await fail(()=>command(hr,'release',releaseArgs),'PACKET_VERSION_CONFLICT');
+ live=(await state()).cycles[0];const named=structuredClone(live.policy);named.peer.disclose=true;
+ await command(hr,'cycle.update',{id:cycle.id,revision:live.revision,policy:named});
+ const beforeStale=await state();
+ const rejectedRelease=await postWorkspace(req('/api/workspace',hrCookie,{command:'release',...releaseArgs,expectedVersion:1,confirmPeerOmission:true}));
+ assert.equal(rejectedRelease.status,409);
+ assert.equal((await rejectedRelease.json()).error,'REVISION_CONFLICT');
+ const afterStale=await state();
+ assert.deepEqual(afterStale.packets,beforeStale.packets);
+ assert.deepEqual(afterStale.notices,beforeStale.notices);
+ const namedPacket=await command<Packet>(hr,'release',{...releaseArgs,cycleRevision:afterStale.cycles[0].revision,expectedVersion:1});
+ const [namedFeedback]=namedPacket.feedback.filter(f=>f.type==='peer');
+ assert.equal(namedFeedback.authorName,person('blair').name);
+ const history=(await snapshot(cookies.alex)).packets as Packet[];
+ assert.equal(history.length,2);
+ assert.ok(history.find(row=>row.id===packet.id)?.peerFeedbackOmitted);
+ assert.equal(history.find(row=>row.id===namedPacket.id)?.feedback.find(f=>f.type==='peer')?.authorName,person('blair').name);
  live=(await state()).cycles[0];const tighten=structuredClone(live.policy);tighten.manager.disclose=false;await command(hr,'cycle.update',{id:live.id,revision:live.revision,policy:tighten});assert.ok((await snapshot(cookies.alex)).packets.every((p:any)=>p.feedback.filter((f:any)=>f.type==='manager').every((f:any)=>!f.authorName)));assert.ok((await state()).packets[0].feedback.find(f=>f.type==='manager')?.authorName);
  await command(manager,'action',{subjectId:person('alex').id,ownerId:person('alex').id,title:'Develop facilitation',due:at(10),notes:'Practice next week',progress:'planned'});let action=(await state()).actions[0];
  await command(actors.alex,'action',{...action,progress:'in_progress'});await fail(async()=>command(actors.alex,'action',{...action,progress:'complete'}),'REVISION_CONFLICT');
@@ -281,7 +415,14 @@ async function main(){
  const job=(proof:string)=>new NextRequest('http://127.0.0.1:3000/api/jobs',{method:'POST',headers:{authorization:`Bearer ${proof}`}});
  assert.equal((await jobs(job(process.env.SCHEDULER_SECRET!))).status,403);
  delete process.env.NEANDER_EMAIL_FROM;
+
+ const expiredThrottleKey=digest('expired-throttle-fixture');
+ await db.insert(schema.throttles).values({key:expiredThrottleKey,count:1,expires:new Date(0)});
+
  assert.equal((await jobs(job(outboxProof()!))).status,200);
+ const activeKeys=await throttleKeys();
+ assert.ok(activeKeys.includes(admissionKey));
+ assert.ok(!activeKeys.includes(expiredThrottleKey));
  const closedBeforeDispatch=await command<Cycle>(hr,'cycle',{name:'Close before dispatch',start:at(-1),nominationDue:at(1),reviewDue:at(2),releaseDate:at(3),participantIds:currentPeople.map(p=>p.id),templateIds:templates.map(t=>t.id)});await runOutbox(disabledMail);await command(hr,'cycle.status',{id:closedBeforeDispatch.id,revision:0,status:'closed',reason:'Test lifecycle transition'});const beforeClosedSend=sent.length;await runOutbox(good);assert.equal(sent.length,beforeClosedSend);assert.ok((await state()).notices.filter(n=>n.cycleId===closedBeforeDispatch.id).every(n=>n.status==='stale'));
  rState=await state();const rc=rState.cycles.find(c=>c.id===reminderCycle.id)!;await command(hr,'cycle.status',{id:rc.id,revision:rc.revision,status:'closed',reason:'Test lifecycle transition'});await runOutbox(good);assert.ok((await state()).notices.filter(n=>n.cycleId===rc.id).every(n=>n.status==='sent'||n.status==='stale'));
  console.log('PASS 7: native SES command and conservative failures, missing-provider diagnostics, retry/backoff, parallel dedupe, stale submission/closure and protected job endpoint; no external sends');

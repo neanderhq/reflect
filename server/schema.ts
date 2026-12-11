@@ -2,6 +2,7 @@ import { pgTable, text, jsonb, primaryKey, timestamp, integer, index, uniqueInde
 import { sql } from 'drizzle-orm';
 import type { Person, Template, Cycle, Assignment, Nomination, Summary, Packet, Acknowledgment, DevelopmentAction, DevelopmentGoal, AdviceRequest, Audit, Notice } from './model';
 export const companies = pgTable('companies', { id: text('id').primaryKey(), name: text('name').notNull() });
+export const DEMO_COMPANY = 'reflect-demo';
 const entity = <T>(name: string) => pgTable(name, { companyId: text('company_id').notNull().references(()=>companies.id), id: text('id').notNull(), data: jsonb('data').$type<T>().notNull() }, t=>[primaryKey({columns:[t.companyId,t.id]})]);
 export const people = entity<Person>('people');
 export const templates = entity<Template>('templates');
