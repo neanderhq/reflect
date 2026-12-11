@@ -60,7 +60,7 @@ export async function verifyCompanyLaunch(
   };
   try {
     await desktop.goto(origin);
-    await expect(desktop.getByRole('heading',{name:'Sign in'})).toBeVisible();
+    await expect(desktop.getByRole('heading',{name:'Welcome back'})).toBeVisible();
     await expect(desktop.locator('[data-slot="card"] input').first()).toBeVisible();
     await shot(desktop,'desktop-normal-entry');
 
