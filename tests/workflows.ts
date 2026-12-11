@@ -46,7 +46,7 @@ async function main(){
  const at=(offset:number)=>new Date(clock+offset*86400000).toISOString();
  const command=<T=unknown>(actor:Actor,name:string,input:Record<string,unknown>={})=>operation(actor,name,input) as Promise<T>;
  const state=()=>loadState(db as unknown as Database,company);
- function req(path:string,cookie?:string,input?:unknown){return new NextRequest(`http://127.0.0.1:3000${path}`,{method:input?'POST':'GET',headers:{origin:process.env.APP_ORIGIN!,'x-lattice-request':'1',...(cookie?{cookie:`lattice_session=${cookie}`} : {}),...(input?{'Content-Type':'application/json'}:{})},...(input?{body:JSON.stringify(input)}:{})});}
+ function req(path:string,cookie?:string,input?:unknown,client?:string){return new NextRequest(`http://127.0.0.1:3000${path}`,{method:input?'POST':'GET',headers:{origin:process.env.APP_ORIGIN!,'x-lattice-request':'1',...(client?{'x-reflect-client-ip':client}:{}),...(cookie?{cookie:`lattice_session=${cookie}`} : {}),...(input?{'Content-Type':'application/json'}:{})},...(input?{body:JSON.stringify(input)}:{})});}
  const fail=(fn:()=>Promise<unknown>,code:string)=>assert.rejects(fn,(e:unknown)=>e instanceof Error&&e.message===code);
  const snapshot=(cookie:string)=>getWorkspace(req('/api/workspace',cookie)).then(async r=>{assert.equal(r.status,200);return r.json();});
  try{
@@ -76,7 +76,7 @@ async function main(){
    await assert.rejects(()=>redeem({token:limitedToken,kind:'invite',password:''}),(error:unknown)=>
      error instanceof AppError&&error.code!=='RATE_LIMITED'&&error.code!=='TOKEN_INVALID_OR_EXPIRED');
  }
- const redeemThroughRoute=(token:string)=>authRoute(req('/api/auth/redeem',undefined,{token,kind:'invite',password}),{params:Promise.resolve({action:'redeem'})});
+ const redeemThroughRoute=(token:string,client?:string)=>authRoute(req('/api/auth/redeem',undefined,{token,kind:'invite',password},client),{params:Promise.resolve({action:'redeem'})});
  const liveKey=digest('global-redeem-live');
  const liveCount=async()=>(await db.select({count:schema.throttles.count}).from(schema.throttles).where(eq(schema.throttles.key,liveKey)))[0].count;
  const beforeLimited=await liveCount();
@@ -92,11 +92,11 @@ async function main(){
  assert.equal((await db.select().from(schema.throttles).where(eq(schema.throttles.key,freshKey))).length,0);
  await db.update(schema.throttles).set({expires:new Date(0)}).where(eq(schema.throttles.key,liveKey));
 
- const activate=async(who:string,invitation:Awaited<ReturnType<typeof invite>>)=>{
+ const activate=async(who:string,invitation:Awaited<ReturnType<typeof invite>>,client?:string)=>{
    assert.ok(invitation.syntheticLink);
    const token=new URL(invitation.syntheticLink,'http://local').searchParams.get('token')!;
    const stored=(await db.select().from(schema.tokens).where(eq(schema.tokens.hash,digest(token))))[0];assert.ok(stored);assert.ok(!stored.sealed.includes(token));
-   const redeemed=await redeemThroughRoute(token);
+   const redeemed=await redeemThroughRoute(token,client);
    assert.equal(redeemed.status,200);
    cookies[who]=redeemed.cookies.get('lattice_session')!.value;
    actors[who]=await actorFromToken(cookies[who]);
@@ -130,8 +130,16 @@ async function main(){
  assert.deepEqual(await admissionRow(),saturated);
  assert.deepEqual(await throttleKeys(),keysBefore);
 
- const drewToken=await activate('drew',await invitePerson('drew'));
- assert.deepEqual(await admissionRow(),saturated);
+ const limitedClient='2001:0db8:1:2::abcd', unrelatedClient='2001:db8:1:3::1';
+ const expires=new Date(clock+900000);
+ process.env.AUTH_TRUST_PROXY_CLIENT_IP='1';
+ await db.insert(schema.throttles).values({key:digest('redeem:client:2001:db8:1:2'),count:100,expires});
+ await db.update(schema.throttles).set({count:99}).where(eq(schema.throttles.key,admissionKey));
+ assert.equal((await redeemThroughRoute('unknown-invite',limitedClient)).status,429);
+ const drewToken=await activate('drew',await invitePerson('drew'),limitedClient);
+ assert.equal((await admissionRow()).count,99);
+ await db.update(schema.throttles).set({count:100}).where(eq(schema.throttles.key,admissionKey));
+ delete process.env.AUTH_TRUST_PROXY_CLIENT_IP;
  const alex=actors.alex,manager=actors.manager;
  await fail(()=>login({company,email:person('alex').email,role:'manager',password}),'INVALID_CREDENTIALS');
  const throttledLogin=async(email:string)=>authRoute(req('/api/auth/login',undefined,{company,email,password:'wrong-password'}),{params:Promise.resolve({action:'login'})});
@@ -139,9 +147,59 @@ async function main(){
  const limited=await throttledLogin(person('alex').email);assert.equal(limited.status,429);assert.equal((await limited.json()).error,'RATE_LIMITED');
  const response=await authRoute(req('/api/auth/login',undefined,{company,email:person('alex').email,role:'employee',password}),{params:Promise.resolve({action:'login'})});assert.equal(response.status,429);assert.ok((await response.json()).error,'RATE_LIMITED');
  const derived=await authRoute(req('/api/auth/login',undefined,{company,email:person('alex').email,password}),{params:Promise.resolve({action:'login'})});assert.equal(derived.status,429);assert.ok((await derived.json()).error,'RATE_LIMITED');
- const otherLogin=await authRoute(req('/api/auth/login',undefined,{company,email:person('manager').email,password}),{params:Promise.resolve({action:'login'})});assert.equal(otherLogin.status,200);assert.ok(otherLogin.headers.get('set-cookie')?.includes('HttpOnly'));
+ const authRequest=(action:string,input:unknown,client?:string)=>authRoute(
+   req('/api/auth/'+action,undefined,input,client),{params:Promise.resolve({action})}
+ );
+ const fallbackBuckets=[digest('global-login'),digest('global-recover')];
+ const fallbackCount=async(key:string)=>(await db.select({count:schema.throttles.count}).from(schema.throttles)
+   .where(eq(schema.throttles.key,key)))[0]?.count;
+ const limitedRecovery={company,email:'limited-recovery@workflow.test'};
+ await db.insert(schema.throttles).values([
+   {key:digest('recover:'+company+':'+limitedRecovery.email),count:4,expires},
+   {key:fallbackBuckets[1],count:99,expires},
+ ]);
+ await db.update(schema.throttles).set({count:299}).where(eq(schema.throttles.key,fallbackBuckets[0]));
+ assert.equal((await throttledLogin(person('alex').email)).status,429);
+ assert.equal((await authRequest('recover',limitedRecovery)).status,429);
+ assert.equal(await fallbackCount(fallbackBuckets[0]),299);
+ assert.equal(await fallbackCount(fallbackBuckets[1]),99);
+ const otherCredentials={company,email:person('manager').email,password};
+ const foreignCredentials={company:other,email:'hr@isolation.test',password};
+ assert.equal((await authRequest('login',otherCredentials)).status,200);
+ assert.ok((await recover({company:other,email:foreignCredentials.email})).syntheticLink);
+ assert.equal(await fallbackCount(fallbackBuckets[0]),300);
+ assert.equal(await fallbackCount(fallbackBuckets[1]),100);
+ for(const [index,count] of [300,100].entries()){
+   const entry={count,expires};
+   await db.insert(schema.throttles).values({key:fallbackBuckets[index],...entry})
+     .onConflictDoUpdate({target:schema.throttles.key,set:entry});
+ }
+ for(const [target,client] of [[otherCredentials,limitedClient],[foreignCredentials,unrelatedClient]] as const){
+   assert.equal((await authRequest('login',target,client)).status,429);
+   assert.equal((await authRequest('recover',{company:target.company,email:target.email},client)).status,429);
+ }
+ process.env.AUTH_TRUST_PROXY_CLIENT_IP='1';
+ assert.equal((await authRequest('login',otherCredentials)).status,429);
+ assert.equal((await authRequest('recover',{company,email:otherCredentials.email},'invalid-address')).status,429);
+ for(const key of fallbackBuckets)await db.delete(schema.throttles).where(eq(schema.throttles.key,key));
+ await db.insert(schema.throttles).values([
+   {key:digest('login:client:2001:db8:1:2'),count:300,expires},
+   {key:digest('recover:client:2001:db8:1:2'),count:100,expires},
+ ]);
+ assert.equal((await authRequest('login',otherCredentials,limitedClient)).status,429);
+ const resetInput={company,email:person('alex').email};
+ const recoveryHeaders=(client:string)=>req('/api/auth/recover',undefined,resetInput,client).headers;
+ assert.equal(await fallbackCount(fallbackBuckets[1])??0,0);
+ assert.ok((await fallbackCount(digest('recover:'+resetInput.company+':'+resetInput.email))??0)<4);
+ const limitedReset=await authRequest('recover',resetInput,limitedClient);
+ assert.equal(limitedReset.status,429);
+ assert.equal((await limitedReset.json()).error,'RATE_LIMITED');
+ const otherLogin=await authRequest('login',otherCredentials,unrelatedClient);
+ assert.equal(otherLogin.status,200);assert.ok(otherLogin.headers.get('set-cookie')?.includes('HttpOnly'));
+ const reset=await recover(resetInput,recoveryHeaders(unrelatedClient));assert.ok(reset.syntheticLink);
+ delete process.env.AUTH_TRUST_PROXY_CLIENT_IP;
  const csrfRejected=await postWorkspace(new NextRequest('http://127.0.0.1:3000/api/workspace',{method:'POST',body:JSON.stringify({command:'reminders'}),headers:{cookie:`lattice_session=${hrCookie}`}}));assert.equal(csrfRejected.status,403);
- const reset=await recover({company,email:person('alex').email});const resetToken=new URL(reset.syntheticLink!,'http://local').searchParams.get('token')!;
+ const resetToken=new URL(reset.syntheticLink,'http://local').searchParams.get('token')!;
  cookies.alex=await redeem({token:resetToken,kind:'reset',password});actors.alex=await actorFromToken(cookies.alex);
  // Leave one unresolved attempt for the one-use assertion after both live redemptions.
  await db.update(schema.throttles).set({count:99}).where(eq(schema.throttles.key,admissionKey));

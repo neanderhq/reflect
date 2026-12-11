@@ -14,13 +14,16 @@ export async function throttle(key:string,limit=10,windowMs=900000) {
  await waitForDbReady();
  await consumeThrottle(getDb(),key,limit,windowMs);
 }
-export async function throttleRedemption(hash:string) {
+export async function throttlePair(firstKey:string,firstLimit:number,secondKey:string,secondLimit:number) {
  await waitForDbReady();
  await getDb().transaction(async transaction=>{
   const db=transaction as unknown as Database;
-  await consumeThrottle(db,'redeem:'+hash,5);
-  await consumeThrottle(db,'global-redeem-live',100);
+  await consumeThrottle(db,firstKey,firstLimit);
+  await consumeThrottle(db,secondKey,secondLimit);
  });
+}
+export function throttleRedemption(hash:string) {
+ return throttlePair('redeem:'+hash,5,'global-redeem-live',100);
 }
 async function consumeThrottle(db:Database,key:string,limit:number,windowMs=900000) {
  const hashed=digest(key), expires=new Date(Date.now()+windowMs);
