@@ -14,7 +14,7 @@ export function getDb(): Database {
   if (runtimeState.latticeDatabase) return runtimeState.latticeDatabase;
   if(process.env.NODE_ENV==='production'){
     requireThat(process.env.DATABASE_URL,'DATABASE_NOT_CONFIGURED',503);
-    if(!Object.values(runtimeReadiness()).every(Boolean))throw new AppError('RUNTIME_SECRETS_NOT_CONFIGURED',503,'HR_SETUP_KEY must be at least 32 characters; generated keys must be at least 24 characters.');
+    if(!Object.values(runtimeReadiness()).every(Boolean))throw new AppError('RUNTIME_SECRETS_NOT_CONFIGURED',503,'Check APP_ORIGIN and the generated authentication and scheduler keys.');
   }
   if(process.env.PGLITE_DIR&&!process.env.DATABASE_URL){const folder=resolve(process.env.PGLITE_DIR);requireThat(folder===resolve('.pglite')||folder.startsWith(resolve('.test-data')+sep),'SYNTHETIC_PATH_FORBIDDEN',503);}
   if (process.env.DATABASE_URL) runtimeState.latticeDatabase = drizzle(new Pool({connectionString:process.env.DATABASE_URL, max:10, connectionTimeoutMillis:10000}), {schema});

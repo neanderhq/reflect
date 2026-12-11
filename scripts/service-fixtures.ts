@@ -30,7 +30,7 @@ async function sparePort() {
   return port;
 }
 
-export async function startAuthFixture(runtimeHost = '127.0.0.1') {
+export async function startAuthFixture(runtimeHost = '127.0.0.1', publisherEmail = 'hannah@pine.test') {
   const directory = await mkdtemp(join(tmpdir(), 'reflect-auth-'));
   const [authPort, hub, logging] = await Promise.all([sparePort(), sparePort(), sparePort()]);
   const projectId = 'demo-reflect-' + randomUUID().slice(0,8);
@@ -45,7 +45,13 @@ export async function startAuthFixture(runtimeHost = '127.0.0.1') {
     require.resolve('firebase-tools/lib/bin/firebase.js'),'emulators:start','--only','auth','--project',projectId,'--config',config,
   ],{cwd:directory,env:{...process.env,CI:'true',FIREBASE_CLI_DISABLE_UPDATE_CHECK:'true'},stdio:['ignore',log.fd,log.fd]});
   const previous = process.env.FIREBASE_AUTH_EMULATOR_HOST;
+  const publisher = createServer((request,response)=>{
+    if(request.method!=='POST'||request.url!=='/cloud/auth/first-publisher'){response.writeHead(404).end();return;}
+    response.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({email:publisherEmail}));
+  });
+  const publisherPort = await listen(publisher);
   const dispose = async () => {
+    await new Promise<void>(resolve=>publisher.close(()=>resolve()));
     if (processHandle.exitCode === null) { processHandle.kill('SIGINT'); await once(processHandle,'exit'); }
     await log.close();
     await rm(directory,{recursive:true,force:true});
@@ -70,11 +76,18 @@ export async function startAuthFixture(runtimeHost = '127.0.0.1') {
     process.env.FIREBASE_AUTH_EMULATOR_HOST=host;
     admin=initializeApp({projectId},projectId);
     const tenants=getAuth(admin).tenantManager();
-    const tenant=await tenants.createTenant({displayName:'Reflect test tenant',emailSignInConfig:{enabled:true,passwordRequired:true}});
+    const tenant=await tenants.createTenant({displayName:'Reflect test tenant',emailSignInConfig:{enabled:true,passwordRequired:false}});
     return {
       environment:{
         NEANDER_AUTH_PROJECT_ID:projectId, NEANDER_AUTH_TENANT_ID:tenant.tenantId, NEANDER_AUTH_API_KEY:'fixture-public-api-key',
         FIREBASE_AUTH_EMULATOR_HOST:runtimeHost+':'+authPort,
+        NEANDER_AUTH_FIRST_PUBLISHER_URL:`http://${runtimeHost}:${publisherPort}/cloud/auth/first-publisher`,
+      },
+      async publisherCode(email: string) {
+        const response=await fetch(`http://${host}/emulator/v1/projects/${projectId}/tenants/${tenant.tenantId}/oobCodes`);
+        assert.ok(response.ok);
+        const {oobCodes}=await response.json() as {oobCodes:{email:string;requestType:string;oobCode:string}[]};
+        return oobCodes.findLast(link=>link.email===email&&link.requestType==='EMAIL_SIGNIN')?.oobCode;
       },
       auth:tenants.authForTenant(tenant.tenantId),
       async close() { if (admin) await deleteApp(admin); await dispose(); },

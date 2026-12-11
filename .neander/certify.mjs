@@ -60,15 +60,36 @@ const ready = await app('/ready');
 assert.equal(await ready.text(), '');
 assert.equal(ready.headers.has('set-cookie'), false);
 
-const setupKey = process.env.NEANDER_CERTIFICATION_HR_SETUP_KEY;
-assert.ok(setupKey, 'Require the disposable HR setup credential');
 const company = `staging-${randomUUID().slice(0, 8)}`;
 const companyName = 'Fictional Reflect review team';
 const headers = { 'X-Lattice-Request': '1' };
 const credentials = { company, email: inbox, password: `Reflect-${randomUUID()}` };
 await app('/api/workspace', { status: 401 });
+const seen = new Set((await mailbox('/messages'))['hydra:member'].map(message => message.id));
+await app('/api/auth/setup-link', { method: 'POST', headers, body: { action: 'send-link', email: inbox } });
+const deadline = Date.now() + 150_000;
+let code;
+while (!code && Date.now() < deadline) {
+  for (const listed of (await mailbox('/messages'))['hydra:member']) {
+    if (seen.has(listed.id)) continue;
+    const message = await mailbox(`/messages/${encodeURIComponent(listed.id)}`);
+    seen.add(listed.id);
+    if (!message.to.some(item => item.address === inbox)) continue;
+    for (const raw of message.text?.match(/https:\/\/[^\s<>]+/g) || []) {
+      const url = URL.parse(raw);
+      const link = url && URL.parse(url.searchParams.get('link') ?? raw);
+      const next = link && URL.parse(link.searchParams.get('continueUrl') ?? '');
+      if (next?.origin !== origin.origin || next.pathname !== '/login') continue;
+      code = link.searchParams.get('oobCode');
+      if (code) break;
+    }
+    if (code) break;
+  }
+  if (!code) await pause(3_000);
+}
+assert.ok(code, 'The verified publisher receives the staging sign-in link');
 cookie = session(await app('/api/auth/setup', {
-  method: 'POST', headers, body: { ...credentials, setupKey, companyName, name: 'Fictional HR reviewer' },
+  method: 'POST', headers, body: { ...credentials, code, companyName, name: 'Fictional HR reviewer' },
 }));
 await app('/api/auth/logout', { method: 'POST', headers, body: {} });
 cookie = session(await app('/api/auth/login', { method: 'POST', headers, body: credentials, anonymous: true }));

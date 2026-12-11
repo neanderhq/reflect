@@ -24,13 +24,10 @@ class DeploymentExamplesTests(unittest.TestCase):
         for name in ('AUTH_TOKEN_KEY', 'SCHEDULER_SECRET'):
             self.assertEqual(requirements[name]['generator'], 'opaque-random')
             self.assertTrue(requirements[name]['required'])
-        self.assertEqual(requirements['HR_SETUP_KEY']['source'], 'user')
-        self.assertIsNone(requirements['HR_SETUP_KEY']['provider'])
-        self.assertTrue(requirements['HR_SETUP_KEY']['required'])
-        self.assertNotIn('generator', requirements['HR_SETUP_KEY'])
-        for name in ('EMAIL_PROVIDER', 'EMAIL_API_KEY', 'EMAIL_FROM'):
-            self.assertEqual(requirements[name]['source'], 'user')
-            self.assertFalse(requirements[name]['required'])
+        self.assertEqual(requirements['NEANDER_AUTH_FIRST_PUBLISHER_URL']['source'], 'provisioned')
+        self.assertEqual(requirements['NEANDER_AUTH_FIRST_PUBLISHER_URL']['provider'], 'Neander')
+        self.assertTrue(requirements['NEANDER_AUTH_FIRST_PUBLISHER_URL']['required'])
+        self.assertEqual(metadata['managed_services'], {'web': ['auth', 'email', 'scheduling']})
 
     def test_database_and_auth_recipes_declare_complete_requirements(self):
         examples = list((ROOT / '.neander/blocks').glob('*/.neander/compose.yaml.example'))

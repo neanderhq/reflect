@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, type Browser, type Locator, type Page } from '@playwright/test';
-import { type startAwsFixture } from './service-fixtures';
+import { type startAuthFixture, type startAwsFixture } from './service-fixtures';
 
 const company = 'pine-workshop';
 const companyName = 'Pine Workshop';
@@ -20,7 +20,7 @@ const question = 'Share a concrete example from this review period.';
 const kinds = ['self','manager','upward','peer'];
 
 export async function verifyCompanyLaunch(
-  browser: Browser, origin: string, password: string, setupKey: string,
+  browser: Browser, origin: string, password: string, auth: Awaited<ReturnType<typeof startAuthFixture>>,
   aws: Awaited<ReturnType<typeof startAwsFixture>>, restart: ()=>Promise<void>, capture?: string,
 ) {
   const rawVideo = process.env.REFLECT_WALKTHROUGH_RAW;
@@ -69,17 +69,30 @@ export async function verifyCompanyLaunch(
     const heading=hr.getByRole('heading',{name:'Set up a workspace'});
     await expect(heading).toBeFocused();
     await hr.keyboard.press('Tab');
-    await expect(hr.getByLabel('Workspace ID')).toBeFocused();
+    await expect(hr.getByLabel('Email',{exact:true})).toBeFocused();
     await phone(hr);
     await shot(hr,'phone-setup');
-    for (const [field,value] of [['Workspace ID',company],['Email',hrEmail],['Company name',companyName],['Your name',hrName],['Workspace setup key','wrong-fixture-key'],['Password',password]]) {
+    await hr.getByLabel('Email',{exact:true}).fill('other@pine.test');
+    const send=hr.getByRole('button',{name:'Send sign-in link'});
+    await press(send);
+    await expect(hr.getByRole('status')).toContainText('receive a sign-in link');
+    assert.equal(await auth.publisherCode('other@pine.test'),undefined);
+    await hr.getByLabel('Email',{exact:true}).fill(hrEmail);
+    await press(send);
+    await expect(hr.getByRole('status')).toContainText('receive a sign-in link');
+    const code=await auth.publisherCode(hrEmail);
+    assert.ok(code);
+    await hr.goto(origin+'/login?oobCode='+encodeURIComponent(code));
+    for (const [field,value] of [['Workspace ID',company],['Email','other@pine.test'],['Company name',companyName],['Your name',hrName],['Password',password]]) {
       await hr.getByLabel(field,{exact:true}).fill(value);
     }
-    await press(hr.getByRole('button',{name:'Set up a workspace',exact:true}));
-    await expect(hr.getByRole('main').getByRole('alert')).toContainText('Check the workspace setup key');
-    await hr.getByLabel('Workspace setup key').fill(setupKey);
-    await press(hr.getByRole('button',{name:'Set up a workspace',exact:true}));
+    const create=hr.getByRole('button',{name:'Create your workspace',exact:true});
+    await press(create);
+    await expect(hr.getByRole('main').getByRole('alert')).toContainText('Use the email address you published with');
+    await hr.getByLabel('Email',{exact:true}).fill(hrEmail);
+    await press(create);
     await expect(hr.getByText('Start your first review cycle',{exact:true})).toBeVisible();
+    await expect(hr.getByRole('heading',{name:'Overview',exact:true})).toBeFocused();
     const before=await snapshot(hr);
     assert.equal(before.me.role,'hr_admin');
     assert.equal(before.me.email,hrEmail);

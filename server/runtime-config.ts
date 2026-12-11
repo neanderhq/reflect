@@ -12,7 +12,6 @@ export function runtimeReadiness() {
     return url.protocol === 'https:' || ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
   })(),
   AUTH_TOKEN_KEY:(process.env.AUTH_TOKEN_KEY||'').length>=24,
-  HR_SETUP_KEY:(process.env.HR_SETUP_KEY||'').length>=32,
   SCHEDULER_SECRET:(process.env.SCHEDULER_SECRET||'').length>=24,
  };
 }

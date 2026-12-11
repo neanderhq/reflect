@@ -51,11 +51,10 @@ x-neander:
     provider: null
     generator: opaque-random
   - service: web
-    name: HR_SETUP_KEY
+    name: NEANDER_AUTH_FIRST_PUBLISHER_URL
     required: true
-    source: generated
-    provider: null
-    generator: opaque-random
+    source: provisioned
+    provider: Neander
   - service: web
     name: SCHEDULER_SECRET
     required: true
