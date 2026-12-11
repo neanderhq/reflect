@@ -52,9 +52,9 @@ x-neander:
     generator: opaque-random
   - service: web
     name: NEANDER_AUTH_FIRST_PUBLISHER_URL
-    required: true
+    required: false
     source: provisioned
-    provider: Neander
+    provider: IdentityPlatform
   - service: web
     name: SCHEDULER_SECRET
     required: true
