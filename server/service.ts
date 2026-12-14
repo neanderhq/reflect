@@ -1,8 +1,8 @@
 import { randomUUID, createHash } from 'node:crypto';
 import { parse } from 'csv-parse/sync';
-import { Actor, State, Person, Cycle, Assignment, Template, ReviewType, DevelopmentAction, DevelopmentGoal, Summary, Packet, reviewTypes, requireThat, text, id, email, AppError, Snapshot } from './model';
+import { Actor, State, Person, Cycle, Assignment, Template, ReviewType, DevelopmentAction, DevelopmentGoal, Summary, PacketSnapshot, reviewTypes, requireThat, text, id, email, AppError, Snapshot } from './model';
 import { transaction, Database } from './db';
-import { member, hr, cycle, canManage, actionAllowed, feedbackSnapshot, filterUpwardFeedback, workspace, eligibleOwners, goalWritable, packetProjection, omitsNominatedPeerFeedback } from './policy';
+import { member, hr, cycle, canManage, actionAllowed, feedbackResponse, feedbackSnapshot, filterUpwardFeedback, workspace, eligibleOwners, goalWritable, packetProjection, omitsNominatedPeerFeedback } from './policy';
 import { checkSessionInTransaction } from './session';
 import { closeoutRows } from './closeout';
 import { resolveAdvice, sendAdvice } from './advice';
@@ -126,7 +126,7 @@ function saveAction(s:State,p:Person,input:Record<string,unknown>) {
  else s.actions.push(action);
  audit(s,p,'action.saved',action.id);
 }
-function publishPacket(state: State, actor: Person, cycle: Cycle, summary: Summary, version: number, confirmPeerOmission: unknown): Packet {
+function publishPacket(state: State, actor: Person, cycle: Cycle, summary: Summary, version: number, confirmPeerOmission: unknown): PacketSnapshot {
  const {subjectId,text,originalRating,rating,calibrationReason}=summary;
  const omitPeerFeedback=omitsNominatedPeerFeedback(state,cycle,subjectId);
  requireThat(!omitPeerFeedback||confirmPeerOmission===true,'PEER_OMISSION_CONFIRMATION_REQUIRED',409);
@@ -183,7 +183,7 @@ export async function operation(actor:Actor,command:string,input:Record<string,u
  case 'release': {hr(p);const c=cycle(s,id(input.cycleId));open(c);rev(c,input.cycleRevision);requireThat(Date.now()>=Date.parse(c.releaseDate),'RELEASE_NOT_DUE',409);const subjectId=id(input.subjectId);const x=s.summaries.find(x=>x.cycleId===c.id&&x.subjectId===subjectId);requireThat(x,'SUMMARY_REQUIRED');rev(x,input.revision);requireThat(!s.assignments.some(a=>a.cycleId===c.id&&a.subjectId===subjectId&&a.status!=='submitted'),'REVIEWS_INCOMPLETE',409);
  const old=s.packets.filter(k=>k.cycleId===c.id&&k.subjectId===subjectId);requireThat(input.expectedVersion===old.length,'PACKET_VERSION_CONFLICT',409);
  const packet=publishPacket(s,p,c,x,old.length+1,input.confirmPeerOmission);
- result={...packet,feedback:filterUpwardFeedback(s,c,subjectId,packet.feedback)};break;}
+ result={...packet,feedback:filterUpwardFeedback(s,c,subjectId,packet.feedback).map(f=>feedbackResponse(f))};break;}
  case 'cycle.closeout': {
   hr(p);
   const c=cycle(s,id(input.cycleId));

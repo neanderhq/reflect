@@ -438,7 +438,81 @@ async function main(){
 
  const drew=(await state()).people.find(p=>p.id===person('drew').id)!;
  const edits=await Promise.allSettled([command(hr,'person.update',{...drew,name:'Drew first',revision:drew.revision||0}),command(hr,'person.update',{...drew,name:'Drew second',revision:drew.revision||0})]);assert.equal(edits.filter(x=>x.status==='fulfilled').length,1);assert.ok(edits.some(x=>x.status==='rejected'&&x.reason.message==='REVISION_CONFLICT'));
+
+ const supervisorPerson=(await state()).people.find(p=>p.id===drew.id)!;
+ await command(hr,'person.update',{...supervisorPerson,role:'manager',managerId:null,revision:supervisorPerson.revision||0});
+ const supervisorCookie=await login({company,email:supervisorPerson.email,password});
+ const supervisor=await actorFromToken(supervisorCookie);
+ const managerPerson=(await state()).people.find(p=>p.id===manager.personId)!;
+ await command(hr,'person.update',{...managerPerson,managerId:supervisor.personId,revision:managerPerson.revision||0});
+ cookies.manager=await login({company,email:managerPerson.email,password});
+ const reportingManager=await actorFromToken(cookies.manager);
+ const transferCycle=await command<Cycle>(hr,'cycle',{name:'Three-report feedback cycle',start:at(-2),nominationDue:at(-1),reviewDue:at(0),releaseDate:at(0),
+   participantIds:[supervisor.personId,manager.personId,actors.alex.personId,actors.blair.personId,actors.casey.personId],
+   templateIds:[...templates.filter(t=>t.type!=='upward').map(t=>t.id),optionalUpward.id]});
+ const transferReviews=(await state()).assignments.filter(a=>a.cycleId===transferCycle.id&&a.subjectId===manager.personId);
+ const transferSubmissions=[
+   {actor:actors.alex,type:'upward',value:'The weekly handoff gives me time to prepare.'},
+   {actor:actors.blair,type:'upward',value:'Project notes make decisions easier to find.'},
+   {actor:actors.casey,type:'upward',value:''},
+   {actor:reportingManager,type:'self',value:'I kept the planning notes current.'},
+   {actor:supervisor,type:'manager',value:'The team completed the planning work.'},
+ ] as const;
+ assert.equal(transferReviews.length,transferSubmissions.length);
+ const transferUpward:Packet['feedback']=[];
+ for(const {actor,type,value} of transferSubmissions){
+   const review=transferReviews.find(a=>a.authorId===actor.personId&&a.type===type);
+   assert.ok(review);
+   const question=review.questions[0];
+   await command(actor,'review.submit',{id:review.id,revision:review.revision,answers:value?{[question.id]:value}:{}});
+   if(type==='upward')transferUpward.push({type,answers:value?[{question:question.text,value}]:[]});
+ }
+ const transferSummary=await command<Summary>(hr,'summary',{cycleId:transferCycle.id,subjectId:manager.personId,text:'Three-report planning summary',rating:4,revision:0});
+ const threeReportRelease={cycleId:transferCycle.id,subjectId:manager.personId,revision:transferSummary.revision,cycleRevision:0};
+ const preTransferPacket=await command<Packet>(hr,'release',{...threeReportRelease,expectedVersion:0});
+ const projectedUpward=(feedback:Packet['feedback'])=>new Set(feedback.filter(f=>f.type==='upward'));
+ assert.deepEqual(projectedUpward(preTransferPacket.feedback),new Set(transferUpward));
+ const storedTransferPacket=(await state()).packets.find(p=>p.id===preTransferPacket.id);
+ assert.ok(storedTransferPacket);
+ assert.deepEqual(new Set(storedTransferPacket.feedback.filter(f=>f.type==='upward').map(f=>f.contributorId)),
+   new Set([actors.alex.personId,actors.blair.personId,actors.casey.personId]));
+ const legacyTransferPacket={...preTransferPacket,id:crypto.randomUUID(),version:2};
+ await db.insert(schema.packets).values({companyId:company,id:legacyTransferPacket.id,data:legacyTransferPacket});
+ const supervisorReview=async()=>{
+   const view=await snapshot(supervisorCookie);
+   const live=view.feedback.find((row:Pick<Packet,'cycleId'|'subjectId'|'feedback'>)=>row.cycleId===transferCycle.id&&row.subjectId===manager.personId);
+   assert.ok(live);
+   return live.feedback as Packet['feedback'];
+ };
+ const packetFeedback=async(cookie:string,packetId:string)=>{
+   const packet=(await snapshot(cookie)).packets.find((p:Packet)=>p.id===packetId);
+   assert.ok(packet);
+   return packet.feedback as Packet['feedback'];
+ };
+ assert.deepEqual(projectedUpward(await supervisorReview()),new Set(transferUpward));
+ assert.deepEqual(projectedUpward(await packetFeedback(cookies.manager,preTransferPacket.id)),new Set(transferUpward));
+ assert.deepEqual(projectedUpward(await packetFeedback(hrCookie,preTransferPacket.id)),new Set(transferUpward));
+ assert.equal(projectedUpward(await packetFeedback(cookies.manager,legacyTransferPacket.id)).size,0);
+ const transferBackup=await getBackup(req('/api/backup',hrCookie));
+ assert.equal(transferBackup.status,200);
+ const exportedTransferPacket=(await transferBackup.json()).data.packets.find((p:Packet)=>p.id===preTransferPacket.id);
+ assert.ok(exportedTransferPacket);
+ assert.deepEqual(projectedUpward(exportedTransferPacket.feedback),new Set(transferUpward));
+
  const alexCurrent=(await state()).people.find(p=>p.id===person('alex').id)!;await command(hr,'person.update',{...alexCurrent,managerId:null,revision:alexCurrent.revision||0});assert.ok(!(await snapshot(cookies.manager)).packets.some((x:any)=>x.subjectId===person('alex').id));assert.equal((await state()).cycles[0].roster.find(r=>r.id===person('alex').id)!.managerId,person('manager').id);
+ assert.equal(projectedUpward(await supervisorReview()).size,0);
+ for(const cookie of [cookies.manager,supervisorCookie])assert.equal(projectedUpward(await packetFeedback(cookie,preTransferPacket.id)).size,0);
+ const postTransferResponse=await postWorkspace(req('/api/workspace',hrCookie,{command:'release',...threeReportRelease,expectedVersion:2}));
+ assert.equal(postTransferResponse.status,200);
+ const postTransferPacket:Packet=await postTransferResponse.json();
+ assert.equal(projectedUpward(postTransferPacket.feedback).size,0);
+ assert.equal(projectedUpward(await packetFeedback(cookies.manager,postTransferPacket.id)).size,0);
+ const transferHrView=await snapshot(hrCookie);
+ for(const {actor,type,value} of transferSubmissions.filter(row=>row.type==='upward'&&row.value)){
+   const review=transferReviews.find(a=>a.authorId===actor.personId&&a.type===type)!;
+   const submitted=transferHrView.submittedFeedback.find((a:Assignment)=>a.id===review.id);
+   assert.equal(submitted?.answers[review.questions[0].id],value);
+ }
  const transferredHistory:Packet[]=(await snapshot(cookies.manager)).packets;
  const packetAfterTransfer=transferredHistory.find(p=>p.id===twoContributionPacket.id);
  assert.ok(packetAfterTransfer);
