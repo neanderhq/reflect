@@ -344,6 +344,42 @@ async function main(){
  for(const [name,input,actor] of mutations)await fail(async()=>command(actor,name,input),'CYCLE_LOCKED');
  await fail(async()=>command(hr,'cycle.status',{id:cycle.id,revision:live.revision+1,status:'archived'}),'REASON_REQUIRED');await command(hr,'cycle.status',{id:cycle.id,revision:live.revision+1,status:'archived',reason:'Test lifecycle transition'});await fail(async()=>command(hr,'cycle.status',{id:cycle.id,revision:live.revision+2,status:'open'}),'RESTORE_STATUS_REQUIRED');
  await command(hr,'cycle.status',{id:cycle.id,revision:live.revision+2,status:'closed',reason:'Test lifecycle transition'});await fail(async()=>command(hr,'cycle.status',{id:cycle.id,revision:live.revision+3,status:'open'}),'REASON_REQUIRED');await fail(async()=>command(hr,'cycle.status',{id:cycle.id,revision:live.revision+3,status:'open',reason:'  '}),'REASON_REQUIRED');await command(hr,'cycle.status',{id:cycle.id,revision:live.revision+3,status:'open',reason:'Follow-up correction'});assert.equal((await state()).packets.length,2);
+
+ const upwardCycle=await command<Cycle>(hr,'cycle',{name:'Manager feedback cycle',start:at(-1),nominationDue:at(1),reviewDue:at(2),releaseDate:at(3),
+   participantIds:[manager.personId,actors.alex.personId],templateIds:templates.map(t=>t.id)});
+ const managerReviews=(await state()).assignments.filter(a=>a.cycleId===upwardCycle.id&&a.subjectId===manager.personId);
+ const upward=managerReviews.find(a=>a.type==='upward');
+ assert.ok(upward);
+ const upwardText='Weekly planning notes make handoffs smoother.';
+ for(const review of managerReviews){
+   await command(review.type==='upward'?actors.alex:manager,'review.submit',{id:review.id,revision:review.revision,
+     answers:{[review.questions[0].id]:review.type==='upward'?upwardText:'Reviewed the planning process.'}});
+ }
+ const upwardSummary=await command<Summary>(hr,'summary',{cycleId:upwardCycle.id,subjectId:manager.personId,text:'Planning summary',rating:4,revision:0});
+ clock=Date.parse(upwardCycle.releaseDate)+1;
+ const upwardRelease={cycleId:upwardCycle.id,subjectId:manager.personId,revision:upwardSummary.revision};
+ const hiddenPacket=await command<Packet>(hr,'release',{...upwardRelease,cycleRevision:0,expectedVersion:0});
+ assert.ok(!hiddenPacket.feedback.some(f=>f.type==='upward'));
+ const hiddenView=await snapshot(cookies.manager);
+ assert.ok(hiddenView.packets.some((p:Packet)=>p.id===hiddenPacket.id));
+ assert.ok(!JSON.stringify(hiddenView).includes(upwardText));
+ const hrUpward=(await snapshot(hrCookie)).submittedFeedback.find((a:Assignment)=>a.id===upward.id);
+ assert.equal(hrUpward?.authorName,person('alex').name);
+ assert.equal(hrUpward?.answers[upward.questions[0].id],upwardText);
+
+ const namedUpwardPolicy={...upwardCycle.policy,upward:{include:true,disclose:true}};
+ await command(hr,'cycle.update',{id:upwardCycle.id,revision:0,policy:namedUpwardPolicy});
+ const namedUpwardPacket=await command<Packet>(hr,'release',{...upwardRelease,cycleRevision:1,expectedVersion:1});
+ const managerPacket:Packet|undefined=(await snapshot(cookies.manager)).packets.find((p:Packet)=>p.id===namedUpwardPacket.id);
+ assert.deepEqual(managerPacket?.feedback.find(f=>f.type==='upward'),{type:'upward',authorName:person('alex').name,
+   answers:[{question:upward.questions[0].text,value:upwardText}]});
+ await command(hr,'cycle.update',{id:upwardCycle.id,revision:1,policy:upwardCycle.policy});
+ const tightenedView=await snapshot(cookies.manager);
+ const existingPacket:Packet|undefined=tightenedView.packets.find((p:Packet)=>p.id===namedUpwardPacket.id);
+ assert.ok(existingPacket);
+ assert.equal(existingPacket.peerFeedbackOmitted,undefined);
+ assert.ok(!JSON.stringify(tightenedView).includes(upwardText));
+
  const drew=(await state()).people.find(p=>p.id===person('drew').id)!;
  const edits=await Promise.allSettled([command(hr,'person.update',{...drew,name:'Drew first',revision:drew.revision||0}),command(hr,'person.update',{...drew,name:'Drew second',revision:drew.revision||0})]);assert.equal(edits.filter(x=>x.status==='fulfilled').length,1);assert.ok(edits.some(x=>x.status==='rejected'&&x.reason.message==='REVISION_CONFLICT'));
  const alexCurrent=(await state()).people.find(p=>p.id===person('alex').id)!;await command(hr,'person.update',{...alexCurrent,managerId:null,revision:alexCurrent.revision||0});assert.ok(!(await snapshot(cookies.manager)).packets.some((x:any)=>x.subjectId===person('alex').id));assert.equal((await state()).cycles[0].roster.find(r=>r.id===person('alex').id)!.managerId,person('manager').id);
