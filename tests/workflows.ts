@@ -355,6 +355,9 @@ async function main(){
    await command(review.type==='upward'?actors.alex:manager,'review.submit',{id:review.id,revision:review.revision,
      answers:{[review.questions[0].id]:review.type==='upward'?upwardText:'Reviewed the planning process.'}});
  }
+ const hrSummaryFeedback:Pick<Packet,'cycleId'|'subjectId'|'feedback'>[]=(await snapshot(hrCookie)).feedback;
+ assert.deepEqual(hrSummaryFeedback.find(f=>f.cycleId===upwardCycle.id&&f.subjectId===manager.personId)?.feedback.find(f=>f.type==='upward'),
+   {type:'upward',answers:[{question:upward.questions[0].text,value:upwardText}]});
  const upwardSummary=await command<Summary>(hr,'summary',{cycleId:upwardCycle.id,subjectId:manager.personId,text:'Planning summary',rating:4,revision:0});
  clock=Date.parse(upwardCycle.releaseDate)+1;
  const upwardRelease={cycleId:upwardCycle.id,subjectId:manager.personId,revision:upwardSummary.revision};
@@ -380,9 +383,53 @@ async function main(){
  assert.equal(existingPacket.peerFeedbackOmitted,undefined);
  assert.ok(!JSON.stringify(tightenedView).includes(upwardText));
 
+ const optionalUpward=await command<Template>(hr,'template',{name:'Optional upward feedback',role:'all',type:'upward',
+   questions:[{text:'What should the manager keep doing?',kind:'written',required:false}]});
+ const twoReportCycle=await command<Cycle>(hr,'cycle',{name:'Two-report feedback cycle',start:at(-1),nominationDue:at(1),reviewDue:at(2),releaseDate:at(2),
+   participantIds:[manager.personId,actors.alex.personId,actors.blair.personId],templateIds:[...templates.filter(t=>t.type!=='upward').map(t=>t.id),optionalUpward.id]});
+ const twoReportReviews=(await state()).assignments.filter(a=>a.cycleId===twoReportCycle.id&&a.subjectId===manager.personId);
+ const firstUpward=twoReportReviews.find(a=>a.type==='upward'&&a.authorId===actors.alex.personId);
+ const blankUpward=twoReportReviews.find(a=>a.type==='upward'&&a.authorId===actors.blair.personId);
+ const selfReview=twoReportReviews.find(a=>a.type==='self');
+ assert.ok(firstUpward&&blankUpward&&selfReview);
+ const firstAnswer={question:firstUpward.questions[0].text,value:'Weekly planning makes priorities clear.'};
+ const secondAnswer={question:blankUpward.questions[0].text,value:'Written decisions help the team follow through.'};
+ await command(manager,'review.submit',{id:selfReview.id,revision:selfReview.revision,answers:{[selfReview.questions[0].id]:'Planning reflection'}});
+ await command(actors.alex,'review.submit',{id:firstUpward.id,revision:firstUpward.revision,answers:{[firstUpward.questions[0].id]:firstAnswer.value}});
+ const blankSubmission=await command<{revision:number}>(actors.blair,'review.submit',{id:blankUpward.id,revision:blankUpward.revision,answers:{}});
+ const twoReportSummary=await command<Summary>(hr,'summary',{cycleId:twoReportCycle.id,subjectId:manager.personId,text:'Team planning summary',rating:4,revision:0});
+ const twoReportRelease={cycleId:twoReportCycle.id,subjectId:manager.personId,revision:twoReportSummary.revision};
+ clock=Date.parse(twoReportCycle.releaseDate);
+ const singleContributionPacket=await command<Packet>(hr,'release',{...twoReportRelease,cycleRevision:0,expectedVersion:0});
+ assert.ok(!singleContributionPacket.feedback.some(f=>f.type==='upward'));
+ const singleContributionView=await snapshot(cookies.manager);
+ assert.ok(singleContributionView.packets.some((p:Packet)=>p.id===singleContributionPacket.id));
+ assert.ok(!JSON.stringify(singleContributionView).includes(firstAnswer.value));
+
+ await command(hr,'cycle.update',{id:twoReportCycle.id,revision:0,policy:namedUpwardPolicy});
+ const namedSingleContribution=await command<Packet>(hr,'release',{...twoReportRelease,cycleRevision:1,expectedVersion:1});
+ assert.deepEqual(namedSingleContribution.feedback.find(f=>f.type==='upward'&&f.authorName===person('alex').name)?.answers,[firstAnswer]);
+ assert.deepEqual(namedSingleContribution.feedback.find(f=>f.type==='upward'&&f.authorName===person('blair').name)?.answers,[]);
+ await command(hr,'cycle.update',{id:twoReportCycle.id,revision:1,policy:twoReportCycle.policy});
+ await command(hr,'review.reopen',{id:blankUpward.id,revision:blankSubmission.revision,reason:'Complete optional feedback'});
+ await command(actors.blair,'review.submit',{id:blankUpward.id,revision:blankSubmission.revision+1,answers:{[blankUpward.questions[0].id]:secondAnswer.value}});
+ const twoContributionPacket=await command<Packet>(hr,'release',{...twoReportRelease,cycleRevision:2,expectedVersion:2});
+ const expectedUpward=[firstAnswer,secondAnswer].map(answer=>({type:'upward',answers:[answer]}));
+ assert.deepEqual(new Set(twoContributionPacket.feedback.filter(f=>f.type==='upward')),new Set(expectedUpward));
+ const twoReportHistory:Packet[]=(await snapshot(cookies.manager)).packets;
+ const historicalSingle=twoReportHistory.find(p=>p.id===namedSingleContribution.id);
+ const projectedPair=twoReportHistory.find(p=>p.id===twoContributionPacket.id);
+ assert.ok(historicalSingle&&projectedPair);
+ assert.ok(!historicalSingle.feedback.some(f=>f.type==='upward'));
+ assert.deepEqual(new Set(projectedPair.feedback.filter(f=>f.type==='upward')),new Set(expectedUpward));
+
  const drew=(await state()).people.find(p=>p.id===person('drew').id)!;
  const edits=await Promise.allSettled([command(hr,'person.update',{...drew,name:'Drew first',revision:drew.revision||0}),command(hr,'person.update',{...drew,name:'Drew second',revision:drew.revision||0})]);assert.equal(edits.filter(x=>x.status==='fulfilled').length,1);assert.ok(edits.some(x=>x.status==='rejected'&&x.reason.message==='REVISION_CONFLICT'));
  const alexCurrent=(await state()).people.find(p=>p.id===person('alex').id)!;await command(hr,'person.update',{...alexCurrent,managerId:null,revision:alexCurrent.revision||0});assert.ok(!(await snapshot(cookies.manager)).packets.some((x:any)=>x.subjectId===person('alex').id));assert.equal((await state()).cycles[0].roster.find(r=>r.id===person('alex').id)!.managerId,person('manager').id);
+ const transferredHistory:Packet[]=(await snapshot(cookies.manager)).packets;
+ const packetAfterTransfer=transferredHistory.find(p=>p.id===twoContributionPacket.id);
+ assert.ok(packetAfterTransfer);
+ assert.ok(!packetAfterTransfer.feedback.some(f=>f.type==='upward'));
  const deactivated=(await state()).people.find(p=>p.id===person('blair').id)!;await command(hr,'person.update',{...deactivated,active:false,revision:deactivated.revision||0});assert.equal((await getWorkspace(req('/api/workspace',cookies.blair))).status,401);assert.ok((await state()).assignments.some(a=>a.authorId===deactivated.id));
  await fail(async()=>command(hr,'person.update',{...(await state()).people.find(x=>x.id===hr.personId),active:false,revision:0}),'PEOPLE_VALIDATION_FAILED');
  await logout(actors.casey);assert.equal((await getWorkspace(req('/api/workspace',cookies.casey))).status,401);
