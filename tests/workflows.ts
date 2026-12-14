@@ -423,6 +423,19 @@ async function main(){
  assert.ok(!historicalSingle.feedback.some(f=>f.type==='upward'));
  assert.deepEqual(new Set(projectedPair.feedback.filter(f=>f.type==='upward')),new Set(expectedUpward));
 
+ const alexBeforeRename=(await state()).people.find(p=>p.id===actors.alex.personId)!;
+ const sharedName=person('blair').name;
+ await command(hr,'person.update',{...alexBeforeRename,name:sharedName,revision:alexBeforeRename.revision||0});
+ await command(hr,'cycle.update',{id:twoReportCycle.id,revision:2,policy:namedUpwardPolicy});
+ const sameNamePacket=await command<Packet>(hr,'release',{...twoReportRelease,cycleRevision:3,expectedVersion:3});
+ assert.deepEqual(new Set(sameNamePacket.feedback.filter(f=>f.type==='upward')),
+   new Set(expectedUpward.map(f=>({...f,authorName:sharedName}))));
+ await command(hr,'cycle.update',{id:twoReportCycle.id,revision:3,policy:twoReportCycle.policy});
+ const tightenedPairHistory:Packet[]=(await snapshot(cookies.manager)).packets;
+ const tightenedPair=tightenedPairHistory.find(p=>p.id===sameNamePacket.id);
+ assert.ok(tightenedPair);
+ assert.deepEqual(new Set(tightenedPair.feedback.filter(f=>f.type==='upward')),new Set(expectedUpward));
+
  const drew=(await state()).people.find(p=>p.id===person('drew').id)!;
  const edits=await Promise.allSettled([command(hr,'person.update',{...drew,name:'Drew first',revision:drew.revision||0}),command(hr,'person.update',{...drew,name:'Drew second',revision:drew.revision||0})]);assert.equal(edits.filter(x=>x.status==='fulfilled').length,1);assert.ok(edits.some(x=>x.status==='rejected'&&x.reason.message==='REVISION_CONFLICT'));
  const alexCurrent=(await state()).people.find(p=>p.id===person('alex').id)!;await command(hr,'person.update',{...alexCurrent,managerId:null,revision:alexCurrent.revision||0});assert.ok(!(await snapshot(cookies.manager)).packets.some((x:any)=>x.subjectId===person('alex').id));assert.equal((await state()).cycles[0].roster.find(r=>r.id===person('alex').id)!.managerId,person('manager').id);
@@ -430,6 +443,22 @@ async function main(){
  const packetAfterTransfer=transferredHistory.find(p=>p.id===twoContributionPacket.id);
  assert.ok(packetAfterTransfer);
  assert.ok(!packetAfterTransfer.feedback.some(f=>f.type==='upward'));
+ const transferRelease=await postWorkspace(req('/api/workspace',hrCookie,{command:'release',...twoReportRelease,cycleRevision:4,expectedVersion:4}));
+ assert.equal(transferRelease.status,200);
+ const releasedDuringTransfer:Packet=await transferRelease.json();
+ assert.ok(!releasedDuringTransfer.feedback.some(f=>f.type==='upward'));
+ const historyDuringTransfer:Packet[]=(await snapshot(cookies.manager)).packets;
+ const hiddenDuringTransfer=historyDuringTransfer.find(p=>p.id===releasedDuringTransfer.id);
+ assert.ok(hiddenDuringTransfer);
+ assert.ok(!hiddenDuringTransfer.feedback.some(f=>f.type==='upward'));
+
+ const transferredAlex=(await state()).people.find(p=>p.id===actors.alex.personId)!;
+ await command(hr,'person.update',{...transferredAlex,name:alexBeforeRename.name,managerId:manager.personId,revision:transferredAlex.revision||0});
+ const restoredHistory:Packet[]=(await snapshot(cookies.manager)).packets;
+ const restoredPacket=restoredHistory.find(p=>p.id===releasedDuringTransfer.id);
+ assert.ok(restoredPacket);
+ assert.equal(restoredPacket.version,releasedDuringTransfer.version);
+ assert.deepEqual(new Set(restoredPacket.feedback.filter(f=>f.type==='upward')),new Set(expectedUpward));
  const deactivated=(await state()).people.find(p=>p.id===person('blair').id)!;await command(hr,'person.update',{...deactivated,active:false,revision:deactivated.revision||0});assert.equal((await getWorkspace(req('/api/workspace',cookies.blair))).status,401);assert.ok((await state()).assignments.some(a=>a.authorId===deactivated.id));
  await fail(async()=>command(hr,'person.update',{...(await state()).people.find(x=>x.id===hr.personId),active:false,revision:0}),'PEOPLE_VALIDATION_FAILED');
  await logout(actors.casey);assert.equal((await getWorkspace(req('/api/workspace',cookies.casey))).status,401);

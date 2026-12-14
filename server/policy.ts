@@ -15,25 +15,31 @@ export function assignmentProjection(s:State,p:Person,a:Assignment) {
   // Metadata does not expose draft content, author identity or author-correlated identifiers.
   return {id:a.id,cycleId:a.cycleId,type:a.type,subjectId:a.subjectId,status:a.status,revision:a.revision};
 }
-export function feedbackProjection(s:State,c:Cycle,subjectId:string,viewer?:Person):Feedback[] {
-  const contributions=s.assignments.filter(a=>a.cycleId===c.id && a.subjectId===subjectId && a.status==='submitted' && c.policy[a.type].include).map(a=>({
-    authorId:a.authorId,
-    feedback:{type:a.type,...(c.policy[a.type].disclose?{authorName:s.people.find(p=>p.id===a.authorId)?.name || 'Former colleague'}:{}),
-      answers:a.questions.filter(q=>a.answers[q.id]!==undefined && a.answers[q.id]!=='').map(q=>({question:q.text,value:a.answers[q.id]}))}
+function submittedFeedback(s:State,c:Cycle,subjectId:string):Feedback[] {
+  return s.assignments.filter(a=>a.cycleId===c.id && a.subjectId===subjectId && a.status==='submitted' && c.policy[a.type].include).map(a=>({
+    type:a.type,...(c.policy[a.type].disclose?{authorName:s.people.find(p=>p.id===a.authorId)?.name || 'Former colleague'}:{}),
+    answers:a.questions.filter(q=>a.answers[q.id]!==undefined && a.answers[q.id]!=='').map(q=>({question:q.text,value:a.answers[q.id]}))
   }));
-  const feedback=contributions.map(entry=>entry.feedback);
-  if(viewer?.role==='hr_admin')return feedback;
-  const contributors=new Set(contributions.filter(({feedback})=>isSubstantiveAnonymousUpward(c,feedback)).map(entry=>entry.authorId));
-  return filterUpwardFeedback(s,c,subjectId,feedback,contributors.size);
+}
+export function feedbackSnapshot(s:State,c:Cycle,subjectId:string):Feedback[] {
+  const feedback=submittedFeedback(s,c,subjectId);
+  return hasSubstantiveUpwardPair(c,feedback)?feedback:feedback.filter(f=>!isAnonymousUpward(c,f));
+}
+function feedbackProjection(s:State,c:Cycle,subjectId:string,viewer:Person):Feedback[] {
+  const feedback=submittedFeedback(s,c,subjectId);
+  return viewer.role==='hr_admin'?feedback:filterUpwardFeedback(s,c,subjectId,feedback);
 }
 function isAnonymousUpward(c:Cycle,f:Feedback) {
   return f.type==='upward'&&!(c.policy.upward.disclose&&f.authorName);
 }
-function isSubstantiveAnonymousUpward(c:Cycle,f:Feedback) {
-  return isAnonymousUpward(c,f)&&f.answers.some(({value})=>typeof value==='number'||(typeof value==='string'&&value.trim().length>0));
+function hasSubstantiveUpwardPair(c:Cycle,feedback:Feedback[]) {
+  // Assignment uniqueness gives each author one upward entry per subject and cycle, including in saved packets.
+  return feedback.filter(f=>isAnonymousUpward(c,f)&&f.answers.some(({value})=>
+    typeof value==='number'||(typeof value==='string'&&value.trim().length>0)
+  )).length>=2;
 }
-function filterUpwardFeedback(s:State,c:Cycle,subjectId:string,feedback:Feedback[],contributors:number) {
-  if(contributors<2)return feedback.filter(f=>!isAnonymousUpward(c,f));
+export function filterUpwardFeedback(s:State,c:Cycle,subjectId:string,feedback:Feedback[]) {
+  if(!hasSubstantiveUpwardPair(c,feedback))return feedback.filter(f=>!isAnonymousUpward(c,f));
   // The workspace exposes reporting relationships shared by the cycle roster and current directory.
   const reports=new Set(c.roster.filter(r=>r.managerId===subjectId&&s.people.some(person=>person.id===r.id&&person.managerId===subjectId)).map(r=>r.id));
   return reports.size>1?feedback:feedback.filter(f=>!isAnonymousUpward(c,f));
@@ -53,9 +59,7 @@ export function omitsNominatedPeerFeedback(s:State,c:Cycle,subjectId:string) {
 export function packetProjection(s:State,p:Person,packet:Packet):Packet|null {
   const c=cycle(s,packet.cycleId); if(packet.subjectId!==p.id && !canManage(s,p,c,packet.subjectId)) return null;
   const peerFiltered=visibleFeedback(s,p,c,packet.subjectId,packet.feedback);
-  // Packet snapshots store one upward review per author. Use the saved answers because reviews can be reopened after release.
-  const contributors=new Set(peerFiltered.filter(f=>isSubstantiveAnonymousUpward(c,f)).map(f=>f.authorName||f));
-  const feedback=p.role==='hr_admin'?peerFiltered:filterUpwardFeedback(s,c,packet.subjectId,peerFiltered,contributors.size);
+  const feedback=p.role==='hr_admin'?peerFiltered:filterUpwardFeedback(s,c,packet.subjectId,peerFiltered);
   return {...packet,...(peerFiltered.length!==packet.feedback.length?{peerFeedbackOmitted:true}:{}),
     feedback:feedback.filter(f=>c.policy[f.type].include).map(f=>{const {authorName,...anonymous}=f;return c.policy[f.type].disclose?f:anonymous;})};
 }

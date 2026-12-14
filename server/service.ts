@@ -2,7 +2,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { parse } from 'csv-parse/sync';
 import { Actor, State, Person, Cycle, Assignment, Template, ReviewType, DevelopmentAction, DevelopmentGoal, Summary, Packet, reviewTypes, requireThat, text, id, email, AppError, Snapshot } from './model';
 import { transaction, Database } from './db';
-import { member, hr, cycle, canManage, actionAllowed, feedbackProjection, workspace, eligibleOwners, goalWritable, packetProjection, omitsNominatedPeerFeedback } from './policy';
+import { member, hr, cycle, canManage, actionAllowed, feedbackSnapshot, filterUpwardFeedback, workspace, eligibleOwners, goalWritable, packetProjection, omitsNominatedPeerFeedback } from './policy';
 import { checkSessionInTransaction } from './session';
 import { closeoutRows } from './closeout';
 import { resolveAdvice, sendAdvice } from './advice';
@@ -132,7 +132,7 @@ function publishPacket(state: State, actor: Person, cycle: Cycle, summary: Summa
  requireThat(!omitPeerFeedback||confirmPeerOmission===true,'PEER_OMISSION_CONFIRMATION_REQUIRED',409);
  const packet={id:uid(),cycleId:cycle.id,subjectId,version,releasedAt:now(),summary:text,originalRating,rating,
    calibrationReason,...(omitPeerFeedback?{peerFeedbackOmitted:true}:{}),
-   feedback:feedbackProjection(state,cycle,subjectId).filter(item=>!omitPeerFeedback||item.type!=='peer')};
+   feedback:feedbackSnapshot(state,cycle,subjectId).filter(item=>!omitPeerFeedback||item.type!=='peer')};
  state.packets.push(packet);
  enqueue(state,subjectId,'release',`release:${packet.id}`,'/?view=history');
  audit(state,actor,'packet.released',packet.id);
@@ -182,7 +182,8 @@ export async function operation(actor:Actor,command:string,input:Record<string,u
  case 'calibrate': {hr(p);const x=s.summaries.find(x=>x.id===input.id);requireThat(x,'NOT_FOUND',404);open(cycle(s,x.cycleId));rev(x,input.revision);const reason=text(input.reason,1000);requireThat(reason,'REASON_REQUIRED');const prior={rating:x.rating,originalRating:x.originalRating,reason:x.calibrationReason};x.rating=rating(input.rating);x.calibrationReason=reason;x.revision++;audit(s,p,'summary.calibrated',x.id,reason);s.audits.at(-1)!.before=prior;s.audits.at(-1)!.after={rating:x.rating,originalRating:x.originalRating,reason};break;}
  case 'release': {hr(p);const c=cycle(s,id(input.cycleId));open(c);rev(c,input.cycleRevision);requireThat(Date.now()>=Date.parse(c.releaseDate),'RELEASE_NOT_DUE',409);const subjectId=id(input.subjectId);const x=s.summaries.find(x=>x.cycleId===c.id&&x.subjectId===subjectId);requireThat(x,'SUMMARY_REQUIRED');rev(x,input.revision);requireThat(!s.assignments.some(a=>a.cycleId===c.id&&a.subjectId===subjectId&&a.status!=='submitted'),'REVIEWS_INCOMPLETE',409);
  const old=s.packets.filter(k=>k.cycleId===c.id&&k.subjectId===subjectId);requireThat(input.expectedVersion===old.length,'PACKET_VERSION_CONFLICT',409);
- result=publishPacket(s,p,c,x,old.length+1,input.confirmPeerOmission);break;}
+ const packet=publishPacket(s,p,c,x,old.length+1,input.confirmPeerOmission);
+ result={...packet,feedback:filterUpwardFeedback(s,c,subjectId,packet.feedback)};break;}
  case 'cycle.closeout': {
   hr(p);
   const c=cycle(s,id(input.cycleId));
