@@ -76,7 +76,7 @@ async function main(){
    await assert.rejects(()=>redeem({token:limitedToken,kind:'invite',password:''}),(error:unknown)=>
      error instanceof AppError&&error.code!=='RATE_LIMITED'&&error.code!=='TOKEN_INVALID_OR_EXPIRED');
  }
- const redeemThroughRoute=(token:string)=>authRoute(req('/api/auth/redeem',undefined,{token,kind:'invite',password}),{params:Promise.resolve({action:'redeem'})});
+ const redeemThroughRoute=(token:string,kind:'invite'|'reset'='invite',newPassword=password)=>authRoute(req('/api/auth/redeem',undefined,{token,kind,password:newPassword}),{params:Promise.resolve({action:'redeem'})});
  const liveKey=digest('global-redeem-live');
  const liveCount=async()=>(await db.select({count:schema.throttles.count}).from(schema.throttles).where(eq(schema.throttles.key,liveKey)))[0].count;
  const beforeLimited=await liveCount();
@@ -102,10 +102,31 @@ async function main(){
    actors[who]=await actorFromToken(cookies[who]);
    return token;
  };
+ const caseyEmail=person('casey').email;
+ const outstandingReset=await recover({company,email:caseyEmail});
+ assert.ok(outstandingReset.syntheticLink);
+ const outstandingResetHash=digest(new URL(outstandingReset.syntheticLink,'http://local').searchParams.get('token')!);
+ const outstandingGrant=()=>db.select({kind:schema.tokens.kind}).from(schema.tokens).where(eq(schema.tokens.hash,outstandingResetHash));
+ assert.deepEqual(await outstandingGrant(),[{kind:'reset'}]);
  for(const who of ['manager','alex','blair','casey']){
    const token=await activate(who,who==='manager'?managerInvite:await invitePerson(who));
    await fail(()=>redeem({token,kind:'invite',password}),'TOKEN_INVALID_OR_EXPIRED');
  }
+ assert.deepEqual(await outstandingGrant(),[]);
+ const caseyLogin=await authRoute(req('/api/auth/login',undefined,{company,email:caseyEmail,password}),{params:Promise.resolve({action:'login'})});
+ assert.equal(caseyLogin.status,200);
+ const freshReset=await recover({company,email:caseyEmail});
+ assert.ok(freshReset.syntheticLink);
+ const freshResetToken=new URL(freshReset.syntheticLink,'http://local').searchParams.get('token')!;
+ const resetPassword='Synthetic-new-reset-password!';
+ const resetResponse=await redeemThroughRoute(freshResetToken,'reset',resetPassword);
+ assert.equal(resetResponse.status,200);
+ cookies.casey=resetResponse.cookies.get('lattice_session')!.value;
+ actors.casey=await actorFromToken(cookies.casey);
+ const repeatedReset=await redeemThroughRoute(freshResetToken,'reset',resetPassword);
+ assert.equal(repeatedReset.status,400);
+ assert.equal((await repeatedReset.json()).error,'TOKEN_INVALID_OR_EXPIRED');
+ console.log('PASS: invitation redemption revokes outstanding reset grants and fresh reset grants work once');
  const expired=await invitePerson('drew');
  const expiredToken=new URL(expired.syntheticLink!,'http://local').searchParams.get('token')!;
  await db.update(schema.tokens).set({expires:new Date(0)}).where(eq(schema.tokens.hash,digest(expiredToken)));
