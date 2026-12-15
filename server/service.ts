@@ -1,7 +1,9 @@
 import { randomUUID, createHash } from 'node:crypto';
 import { parse } from 'csv-parse/sync';
+import { and, eq, inArray } from 'drizzle-orm';
 import { Actor, State, Person, Cycle, Assignment, Template, ReviewType, DevelopmentAction, DevelopmentGoal, Summary, Packet, reviewTypes, requireThat, text, id, email, AppError, Snapshot } from './model';
 import { transaction, Database } from './db';
+import { tokens } from './schema';
 import { member, hr, cycle, canManage, actionAllowed, feedbackProjection, workspace, eligibleOwners, goalWritable, packetProjection, omitsNominatedPeerFeedback } from './policy';
 import { checkSessionInTransaction } from './session';
 import { closeoutRows } from './closeout';
@@ -20,6 +22,10 @@ export function stale(s:State) {
   }
 }
 export const directoryVersion=(s:State)=>createHash('sha256').update(JSON.stringify(s.people)).digest('hex');
+async function revokeCredentialGrants(db:Database,companyId:string,personIds:string[]) {
+ if(!personIds.length)return;
+ await db.delete(tokens).where(and(eq(tokens.companyId,companyId),inArray(tokens.personId,personIds)));
+}
 function phase(c:Cycle,end:string) {open(c);requireThat(Date.now()>=Date.parse(c.start),'PHASE_NOT_STARTED',409);requireThat(Date.now()<=Date.parse(end),'PHASE_DEADLINE_PASSED',409);}
 function rev(entity:{revision:number},value:unknown) {requireThat(Number.isInteger(value)&&value===entity.revision,'REVISION_CONFLICT',409);}
 function open(c:Cycle) {requireThat(c.status==='open','CYCLE_LOCKED',409);}
@@ -190,8 +196,25 @@ export async function operation(actor:Actor,command:string,input:Record<string,u
  }
  case 'release.batch': {hr(p);result=publishReadyPackets(s,p,cycle(s,id(input.cycleId)),input.selection,input.confirmPeerOmission);break;}
  case 'acknowledge': {const packet=s.packets.find(x=>x.id===input.id&&x.subjectId===p.id);requireThat(packet,'NOT_FOUND',404);open(cycle(s,packet.cycleId));if(!s.acknowledgments.some(x=>x.packetId===packet.id)){s.acknowledgments.push({id:uid(),packetId:packet.id,subjectId:p.id,at:now()});audit(s,p,'packet.acknowledged',packet.id);}break;}
- case 'people.preview':case 'people.apply': {hr(p);const {errors,next}=validatePeople(s,parsePeople(input.csv));if(command==='people.preview')return {errors,directoryVersion:directoryVersion(s),rows:next.map(({passwordHash,managedUid,authVersion,...r})=>r)};requireThat(input.directoryVersion===directoryVersion(s),'REVISION_CONFLICT',409);requireThat(!errors.length,'CSV_VALIDATION_FAILED',422);for(const person of next){const old=s.people.find(p=>p.id===person.id);if(old&&JSON.stringify(old)!==JSON.stringify(person)){person.authVersion++;person.revision=(old.revision||0)+1;audit(s,p,'person.access_changed',person.id);}}
- s.people=next;stale(s);audit(s,p,'people.imported',p.id);break;}
+ case 'people.preview':case 'people.apply': {
+  hr(p);
+  const {errors,next}=validatePeople(s,parsePeople(input.csv));
+  if(command==='people.preview')return {errors,directoryVersion:directoryVersion(s),rows:next.map(({passwordHash,managedUid,authVersion,...r})=>r)};
+  requireThat(input.directoryVersion===directoryVersion(s),'REVISION_CONFLICT',409);
+  requireThat(!errors.length,'CSV_VALIDATION_FAILED',422);
+  const changedPersonIds:string[]=[];
+  for(const person of next){
+   const old=s.people.find(p=>p.id===person.id);
+   if(old&&JSON.stringify(old)!==JSON.stringify(person)){
+    person.authVersion++;
+    person.revision=(old.revision||0)+1;
+    changedPersonIds.push(person.id);
+    audit(s,p,'person.access_changed',person.id);
+   }
+  }
+  await revokeCredentialGrants(db,actor.companyId,changedPersonIds);
+  s.people=next;stale(s);audit(s,p,'people.imported',p.id);break;
+ }
  case 'person.create': {
   hr(p);
   const address=email(input.email);
@@ -208,7 +231,21 @@ export async function operation(actor:Actor,command:string,input:Record<string,u
   s.people=next;audit(s,p,'person.created',person.id);
   result={id:person.id};break;
  }
- case 'person.update': {hr(p);const person=s.people.find(x=>x.id===input.id);requireThat(person,'NOT_FOUND',404);rev({revision:person.revision||0},input.revision);const rows=[{email:person.email,full_name:text(input.name,120),team:text(input.team,100),title:text(input.title,120),manager_email:input.managerId?s.people.find(x=>x.id===input.managerId)?.email||'invalid':'',role:text(input.role),active:String(input.active)}];requireThat(typeof input.active==='boolean');const {errors,next}=validatePeople(s,rows);requireThat(!errors.length,'PEOPLE_VALIDATION_FAILED',422);const updated=next.find(x=>x.id===person.id)!;updated.authVersion++;updated.revision=(person.revision||0)+1;s.people=next;stale(s);audit(s,p,'person.access_changed',person.id);break;}
+ case 'person.update': {
+  hr(p);
+  const person=s.people.find(x=>x.id===input.id);
+  requireThat(person,'NOT_FOUND',404);
+  rev({revision:person.revision||0},input.revision);
+  const rows=[{email:person.email,full_name:text(input.name,120),team:text(input.team,100),title:text(input.title,120),manager_email:input.managerId?s.people.find(x=>x.id===input.managerId)?.email||'invalid':'',role:text(input.role),active:String(input.active)}];
+  requireThat(typeof input.active==='boolean');
+  const {errors,next}=validatePeople(s,rows);
+  requireThat(!errors.length,'PEOPLE_VALIDATION_FAILED',422);
+  const updated=next.find(x=>x.id===person.id)!;
+  updated.authVersion++;
+  updated.revision=(person.revision||0)+1;
+  await revokeCredentialGrants(db,actor.companyId,[person.id]);
+  s.people=next;stale(s);audit(s,p,'person.access_changed',person.id);break;
+ }
  case 'advice.send': result=sendAdvice(s,p,input);break;
  case 'advice.reply': result=resolveAdvice(s,p,input,'answered');break;
  case 'advice.cancel': result=resolveAdvice(s,p,input,'canceled');break;
