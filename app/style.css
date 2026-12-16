@@ -271,3 +271,7 @@
   [data-slot="button"][data-size^="icon"] { min-width: 44px; }
   [data-slot="tabs-list"] { height: auto; }
 }
+
+@media (max-width: 767px) {
+  .login-forgot, main details summary { min-height: 44px; }
+}
