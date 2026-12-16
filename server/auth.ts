@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, eq, ne, sql, gt } from 'drizzle-orm';
+import { and, eq, ne, sql, gt, inArray } from 'drizzle-orm';
 import { getDb, transaction, loadState, persistState, uniqueEmail, waitForDbReady, Database } from './db';
 import { Actor, AppError, email, id, text, requireThat, emptyState } from './model';
 import { companies, DEMO_COMPANY, people, sessions, tokens } from './schema';
@@ -87,6 +87,22 @@ export async function redeem(input:Record<string,unknown>) {
  }
  const password=validatePassword(input.password);
  requireThat(token,'TOKEN_INVALID_OR_EXPIRED',400);
- return transaction(token.companyId,async(s,db)=>{const consumed=await db.delete(tokens).where(and(eq(tokens.hash,token.hash),gt(tokens.expires,new Date()))).returning();requireThat(consumed.length,'TOKEN_INVALID_OR_EXPIRED',400);const p=member(s,token.personId);p.managedUid=kind==='reset'?await recoverIdentity(p.email,password,p.managedUid):await claimIdentity(p.email,password);p.passwordHash='';p.authVersion++;await db.delete(sessions).where(and(eq(sessions.companyId,token.companyId),eq(sessions.personId,p.id)));audit(s,p,'password.changed',p.id);for(const n of s.notices.filter(n=>n.recipientId===p.id&&(n.kind==='invite'||n.kind==='reset')))n.status='stale';return newSession(db,{companyId:token.companyId,personId:p.id},p.authVersion);});
+ return transaction(token.companyId,async(s,db)=>{
+   const consumed=await db.delete(tokens).where(and(eq(tokens.hash,token.hash),gt(tokens.expires,new Date()))).returning();
+   requireThat(consumed.length,'TOKEN_INVALID_OR_EXPIRED',400);
+   const p=member(s,token.personId);
+   await db.delete(tokens).where(and(
+     eq(tokens.companyId,token.companyId),
+     eq(tokens.personId,p.id),
+     inArray(tokens.kind,['invite','reset']),
+   ));
+   p.managedUid=kind==='reset'?await recoverIdentity(p.email,password,p.managedUid):await claimIdentity(p.email,password);
+   p.passwordHash='';
+   p.authVersion++;
+   await db.delete(sessions).where(and(eq(sessions.companyId,token.companyId),eq(sessions.personId,p.id)));
+   audit(s,p,'password.changed',p.id);
+   for(const n of s.notices.filter(n=>n.recipientId===p.id&&(n.kind==='invite'||n.kind==='reset')))n.status='stale';
+   return newSession(db,{companyId:token.companyId,personId:p.id},p.authVersion);
+ });
 }
 export async function logout(actor:Actor) {await waitForDbReady();await getDb().delete(sessions).where(eq(sessions.hash,actor.sessionHash!));}
