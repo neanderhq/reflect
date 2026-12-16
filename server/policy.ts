@@ -1,6 +1,6 @@
 import { adviceFor } from './advice';
 import { mailConfigured, notConfigured, schedulingConfigured } from './mail-config';
-import { Assignment, Cycle, Feedback, Packet, Person, State, requireThat } from './model';
+import { Assignment, Cycle, Feedback, Packet, Person, State, StoredFeedback, StoredPacket, requireThat } from './model';
 export function member(s:State, personId:string) { const p=s.people.find(p=>p.id===personId && p.active); requireThat(p,'SESSION_REVOKED',401); return p; }
 export function hr(p:Person) { requireThat(p.role==='hr_admin','FORBIDDEN',403); }
 export function historicalManager(s:State,p:Person,c:Cycle,subjectId:string) {
@@ -15,13 +15,45 @@ export function assignmentProjection(s:State,p:Person,a:Assignment) {
   // Metadata does not expose draft content, author identity or author-correlated identifiers.
   return {id:a.id,cycleId:a.cycleId,type:a.type,subjectId:a.subjectId,status:a.status,revision:a.revision};
 }
-export function feedbackProjection(s:State,c:Cycle,subjectId:string):Feedback[] {
+function submittedFeedback(s:State,c:Cycle,subjectId:string):StoredFeedback[] {
   return s.assignments.filter(a=>a.cycleId===c.id && a.subjectId===subjectId && a.status==='submitted' && c.policy[a.type].include).map(a=>({
-    type:a.type,...(c.policy[a.type].disclose?{authorName:s.people.find(p=>p.id===a.authorId)?.name || 'Former colleague'}:{}),
+    type:a.type,...(a.type==='upward'?{contributorId:a.authorId}:{}),
+    ...(c.policy[a.type].disclose?{authorName:s.people.find(p=>p.id===a.authorId)?.name || 'Former colleague'}:{}),
     answers:a.questions.filter(q=>a.answers[q.id]!==undefined && a.answers[q.id]!=='').map(q=>({question:q.text,value:a.answers[q.id]}))
   }));
 }
-function visibleFeedback(s:State,p:Person,c:Cycle,subjectId:string,feedback:Feedback[]) {
+function anonymousUpward(c:Cycle,item:Feedback) {
+  return item.type==='upward'&&!(c.policy.upward.disclose&&item.authorName);
+}
+function eligibleUpwardFeedback(s:State,c:Cycle,subjectId:string,feedback:StoredFeedback[]) {
+  const anonymous=feedback.filter(item=>anonymousUpward(c,item));
+  if(!anonymous.length)return feedback;
+  const historicalReports=new Set(c.roster.filter(r=>r.managerId===subjectId).map(r=>r.id));
+  const currentReports=new Set(s.people.filter(p=>p.managerId===subjectId).map(p=>p.id));
+  const contributors=new Set<string>();
+  for(const {contributorId,answers} of anonymous) {
+    // Older anonymous packets lack a verified association with their contributors.
+    if(!contributorId)return feedback.filter(item=>!anonymousUpward(c,item));
+    if(historicalReports.has(contributorId)&&currentReports.has(contributorId)&&
+      answers.some(({value})=>typeof value==='number'||value.trim().length>0))contributors.add(contributorId);
+  }
+  return contributors.size>=2?feedback:feedback.filter(item=>!anonymousUpward(c,item));
+}
+export function feedbackForRelease(s:State,c:Cycle,subjectId:string) {
+  return eligibleUpwardFeedback(s,c,subjectId,submittedFeedback(s,c,subjectId));
+}
+function feedbackResponse(c:Cycle,feedback:StoredFeedback[]):Feedback[] {
+  const projected:Feedback[]=[],anonymous:Feedback[]=[];
+  for(const item of feedback) {
+    const {type,authorName,answers}=item;
+    const response={type,...(c.policy[type].disclose&&authorName?{authorName}:{}),answers};
+    (anonymousUpward(c,item)?anonymous:projected).push(response);
+  }
+  // Anonymous responses should not inherit the order of assignments or roster entries.
+  anonymous.sort((a,b)=>JSON.stringify(a.answers).localeCompare(JSON.stringify(b.answers)));
+  return [...projected,...anonymous];
+}
+function visibleFeedback<T extends Feedback>(s:State,p:Person,c:Cycle,subjectId:string,feedback:T[]) {
   // Packet recipients and managers with review access can also see approved nominations.
   if(p.role==='hr_admin'||!hasApprovedNominee(s,c,subjectId))return feedback;
   return feedback.filter(f=>f.type!=='peer'||(c.policy.peer.disclose&&f.authorName));
@@ -33,11 +65,12 @@ export function omitsNominatedPeerFeedback(s:State,c:Cycle,subjectId:string) {
   return c.policy.peer.include&&!c.policy.peer.disclose&&hasApprovedNominee(s,c,subjectId)&&
     s.assignments.some(a=>a.cycleId===c.id&&a.subjectId===subjectId&&a.type==='peer'&&a.status==='submitted');
 }
-export function packetProjection(s:State,p:Person,packet:Packet):Packet|null {
+export function packetProjection(s:State,p:Person,packet:StoredPacket):Packet|null {
   const c=cycle(s,packet.cycleId); if(packet.subjectId!==p.id && !canManage(s,p,c,packet.subjectId)) return null;
-  const feedback=visibleFeedback(s,p,c,packet.subjectId,packet.feedback);
-  return {...packet,...(feedback.length!==packet.feedback.length?{peerFeedbackOmitted:true}:{}),
-    feedback:feedback.filter(f=>c.policy[f.type].include).map(f=>{const {authorName,...anonymous}=f;return c.policy[f.type].disclose?f:anonymous;})};
+  const peerFiltered=visibleFeedback(s,p,c,packet.subjectId,packet.feedback);
+  const feedback=p.role==='hr_admin'?peerFiltered:eligibleUpwardFeedback(s,c,packet.subjectId,peerFiltered);
+  return {...packet,...(peerFiltered.length!==packet.feedback.length?{peerFeedbackOmitted:true}:{}),
+    feedback:feedbackResponse(c,feedback.filter(f=>c.policy[f.type].include))};
 }
 export function actionAllowed(s:State,p:Person,subjectId:string) { return p.id===subjectId || p.role==='hr_admin' || (p.role==='manager' && s.people.some(x=>x.id===subjectId && x.managerId===p.id)); }
 export function goalWritable(s:State,p:Person,subjectId:string) {
@@ -80,7 +113,10 @@ export function workspace(s:State,p:Person) {
     cycles:permittedCycles.map(c=>p.role==='hr_admin'?c:{...c,templates:[],roster:c.roster.filter(r=>r.id===p.id||historicalManager(s,p,c,r.id))}),
     assignments:s.assignments.map(a=>assignmentProjection(s,p,a)).filter(assignment=>assignment!==null),
     nominations,
-    feedback:s.cycles.flatMap(c=>c.roster.filter(r=>canManage(s,p,c,r.id)).map(r=>({cycleId:c.id,subjectId:r.id,feedback:visibleFeedback(s,p,c,r.id,feedbackProjection(s,c,r.id))}))),
+    feedback:s.cycles.flatMap(c=>c.roster.filter(r=>canManage(s,p,c,r.id)).map(r=>{
+      const feedback=p.role==='hr_admin'?submittedFeedback(s,c,r.id):feedbackForRelease(s,c,r.id);
+      return {cycleId:c.id,subjectId:r.id,feedback:visibleFeedback(s,p,c,r.id,feedbackResponse(c,feedback))};
+    })),
     submittedFeedback:p.role==='hr_admin'?s.assignments.filter(a=>a.status==='submitted').map(a=>({...a,authorName:s.people.find(x=>x.id===a.authorId)?.name})):[],
     summaries:s.summaries.filter(x=>canManage(s,p,cycle(s,x.cycleId),x.subjectId)),
     packets,
