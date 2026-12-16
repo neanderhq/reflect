@@ -49,10 +49,11 @@ export async function verifyFollowUp(browser: Browser, origin: string, password:
   const shot = async (page: Page, name: string, fullPage = false) => {
     if (capture) await page.screenshot({ path: join(capture, 'screenshots', name + '.png'), fullPage });
   };
-  const openAdviceWithKeyboard = async (page: Page) => {
+  const openAdviceWithKeyboard = async (page: Page, expectedName?: RegExp) => {
     await page.getByRole('button', { name: 'Open navigation' }).press('Enter');
     const navigation = page.getByRole('navigation', { name: 'Main navigation' });
     const advice = navigation.getByRole('button', { name: /^Advice/ });
+    if (expectedName) await expect(advice).toHaveAccessibleName(expectedName);
     await navigation.getByRole('button', { name: 'Development actions' }).focus();
     await page.keyboard.press('Tab');
     await expect(advice).toBeFocused();
@@ -228,9 +229,7 @@ export async function verifyFollowUp(browser: Browser, origin: string, password:
     const reply = 'Lead with the decision and one next step.';
     await send(question, true);
     await blair.reload();
-    const inbox = blair.getByRole('navigation').getByRole('button', { name: /^Advice/ });
-    await expect(inbox).toHaveAccessibleName(/1 request awaiting your reply/);
-    await openAdviceWithKeyboard(blair);
+    await openAdviceWithKeyboard(blair, /1 request awaiting your reply/);
     await expect(blair.getByText(question, { exact: true })).toBeVisible();
     await signIn(blairDesktop, origin, 'blair@reflect.test', password);
     await openView(blairDesktop, /^Advice/, 'Private advice');
@@ -247,7 +246,10 @@ export async function verifyFollowUp(browser: Browser, origin: string, password:
     await blair.keyboard.press('Enter');
     await expect(response).toBeHidden();
     await expect(blair.getByText('Answered', { exact: true })).toBeVisible();
+    await blair.getByRole('button', { name: 'Open navigation' }).press('Enter');
+    const inbox = blair.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: /^Advice/ });
     await expect(inbox).toHaveAccessibleName('Advice');
+    await blair.keyboard.press('Escape');
     await alex.reload();
     await expect(alex.getByText(reply, { exact: true })).toBeVisible();
     await fitPhone(alex);
