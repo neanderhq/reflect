@@ -5,7 +5,7 @@ import { Card } from '@/components/ui/card';
 export default function NotFound() {
   return <main className="login-shell">
     <div className="login-column">
-      <div className="login-brand"><span className="brand-symbol"><Layers3 size={24}/></span>Reflect</div>
+      <div className="login-brand"><span data-ui="brand-mark" data-auth="" aria-hidden="true"><Layers3 /></span><span data-ui="brand-name">Reflect</span></div>
       <Card className="login-card">
         <div className="login-header">
           <h1>Page not found</h1>
