@@ -11,6 +11,8 @@ export async function signIn(page: Page, origin: string, email: string, password
 }
 
 export async function openView(page: Page, label: string | RegExp, heading: string) {
+  const toggle = page.getByRole('button', { name: 'Open navigation' });
+  if (await toggle.isVisible()) await toggle.click();
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: label }).click();
   await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
 }
