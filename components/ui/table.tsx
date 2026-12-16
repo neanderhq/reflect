@@ -9,6 +9,10 @@ function Table({
   ...props
 }: React.ComponentProps<"table"> & { scrollLabel?: string }) {
   return (
+    <>
+    {scrollLabel && <p className="px-4 py-2 text-xs text-muted-foreground md:hidden">
+      Scroll horizontally for more columns →
+    </p>}
     <div
       data-slot="table-container"
       className="relative w-full overflow-x-auto"
@@ -22,6 +26,7 @@ function Table({
         {...props}
       />
     </div>
+    </>
   )
 }
 
