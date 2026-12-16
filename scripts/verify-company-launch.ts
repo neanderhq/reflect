@@ -337,13 +337,21 @@ export async function verifyCompanyLaunch(
     assert.equal((await currentEmployee()).active,true);
     await assertResetRejected(beforeDeactivation.token,'Reinstating access keeps the previous grant invalid');
 
+    // Restore the manager removed by the review visibility check before issuing the grant.
+    await updateDirectory({...await currentEmployee(),command:'person.update',managerId:managerRecord.id});
+    const {name,team,title,role,managerId,active}=await currentEmployee();
+    assert.equal(role,'employee');
+    assert.equal(managerId,managerRecord.id);
+    assert.equal(active,true);
     const beforeImport=await requestReset();
-    const {name,team,title}=await currentEmployee();
-    const csv='email,full_name,team,title,manager_email,role,active\n'+[employeeEmail,name,team,title,'','manager','true'].join(',');
+    const csv='email,full_name,team,title,manager_email,role,active\n'+[employeeEmail,name,team,title,managerEmail,'manager',String(active)].join(',');
     const preview=await updateDirectory({command:'people.preview',csv});
     assert.deepEqual(preview.errors,[]);
     await updateDirectory({command:'people.apply',csv,directoryVersion:preview.directoryVersion});
-    assert.equal((await currentEmployee()).role,'manager');
+    const importedEmployee=await currentEmployee();
+    assert.equal(importedEmployee.role,'manager');
+    assert.equal(importedEmployee.managerId,managerId,'The CSV role change preserves the assigned manager');
+    assert.equal(importedEmployee.active,active,'The CSV role change preserves active status');
     await assertResetRejected(beforeImport.token,'A CSV role change invalidates the previous grant');
 
     await login(recipient,employeeEmail);
@@ -368,7 +376,7 @@ export async function verifyCompanyLaunch(
     assert.equal((await replayed.json()).error,'TOKEN_INVALID_OR_EXPIRED');
     await expect(recipient.getByRole('main').getByRole('alert')).toContainText('expired or was already used');
     await expect.poll(()=>aws.writes).toBe(1);
-    console.log('PASS: directory reinstatement and CSV role changes invalidate earlier grants; a new grant reflects current access.');
+    console.log('PASS: directory reinstatement and a role-only CSV change invalidate earlier grants. A new grant reflects current access.');
     console.log('PASS: auth routes revoke the earlier reset link, keep the installed password valid and accept a fresh reset link once.');
     console.log('PASS: empty company setup, Firebase tenant, managed invite and release inbox, first reviews, protected advice and persisted result after restart.');
   } finally {
