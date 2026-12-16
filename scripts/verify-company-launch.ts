@@ -61,17 +61,26 @@ export async function verifyCompanyLaunch(
   const authHeaders={origin,'X-Lattice-Request':'1'};
   const authResponse=(page:Page,action:'invite'|'redeem')=>
     page.waitForResponse(r=>r.url()===`${origin}/api/auth/${action}`&&r.request().method()==='POST');
+  const resetSubject='Reset your Reflect password';
+  const resetMailCount=()=>aws.inbox.filter(mail=>
+    mail.Destination.ToAddresses.includes(employeeEmail)&&mail.Content.Simple.Subject.Data===resetSubject,
+  ).length;
+  const resetTokens=new Set<string>();
   const requestReset=async()=>{
+    const before=resetMailCount();
     const recovery=await desktop.request.post(origin+'/api/auth/recover',{
       headers:authHeaders,data:{company,email:employeeEmail},
     });
     assert.equal(recovery.status(),200);
     await aws.tick(origin);
-    const link=new URL(aws.link(employeeEmail,'Reset your Reflect password'));
+    assert.ok(resetMailCount()>before,'Recovery delivers a new reset email to the employee');
+    const link=new URL(aws.link(employeeEmail,resetSubject));
     assert.equal(link.origin,origin);
     assert.equal(link.searchParams.get('kind'),'reset');
     const token=link.searchParams.get('token');
     assert.ok(token,'Fixture reset link contains a token');
+    assert.ok(!resetTokens.has(token),'The new reset link contains a fresh token');
+    resetTokens.add(token);
     return {link:link.href,token};
   };
   try {
@@ -322,7 +331,10 @@ export async function verifyCompanyLaunch(
     };
     const beforeDeactivation=await requestReset();
     await updateDirectory({...await currentEmployee(),command:'person.update',active:false});
-    await updateDirectory({...await currentEmployee(),command:'person.update',active:true});
+    const inactiveEmployee=await currentEmployee();
+    assert.equal(inactiveEmployee.active,false);
+    await updateDirectory({...inactiveEmployee,command:'person.update',active:true});
+    assert.equal((await currentEmployee()).active,true);
     await assertResetRejected(beforeDeactivation.token,'Reinstating access keeps the previous grant invalid');
 
     const beforeImport=await requestReset();
@@ -335,8 +347,7 @@ export async function verifyCompanyLaunch(
     await assertResetRejected(beforeImport.token,'A CSV role change invalidates the previous grant');
 
     await login(recipient,employeeEmail);
-    const {link:resetLink,token:freshResetToken}=await requestReset();
-    assert.ok(![earlierReset.token,beforeDeactivation.token,beforeImport.token].includes(freshResetToken),'The new reset link contains a fresh token');
+    const {link:resetLink}=await requestReset();
     await desktop.goto(resetLink);
     await desktop.getByLabel('Password').fill(password+'-reset');
     const [redeemed]=await Promise.all([
