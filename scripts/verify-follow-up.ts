@@ -50,6 +50,7 @@ export async function verifyFollowUp(browser: Browser, origin: string, password:
     if (capture) await page.screenshot({ path: join(capture, 'screenshots', name + '.png'), fullPage });
   };
   const openAdviceWithKeyboard = async (page: Page) => {
+    await page.getByRole('button', { name: 'Open navigation' }).press('Enter');
     const navigation = page.getByRole('navigation', { name: 'Main navigation' });
     const advice = navigation.getByRole('button', { name: /^Advice/ });
     await navigation.getByRole('button', { name: 'Development actions' }).focus();
