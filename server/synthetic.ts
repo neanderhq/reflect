@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { emptyState, reviewTypes, type Person, type Cycle, type State } from './model';
 import { audit, generate } from './service';
-import { feedbackProjection } from './policy';
+import { feedbackForRelease } from './policy';
 export const syntheticPassword='Lattice-demo-2026!';
 export const syntheticCompany='lattice-synthetic';
 export const isolationCompany='isolation-synthetic';
@@ -19,7 +19,7 @@ export function syntheticState(hash:string,clock=Date.now()):State {
  if(c.id==='spring-history'){
  for(const a of s.assignments){if(a.cycleId!==c.id)continue;a.status='submitted';a.revision=1;a.submittedAt=at(-12);a.answers={[a.questions[0].id]:'A useful example from our synthetic project'};if(a.subjectId!=='drew')a.answers[a.questions[1].id]=({alex:1,blair:3,casey:5} as Record<string,number>)[a.subjectId]||4;}
  const summary={id:randomUUID(),cycleId:c.id,subjectId:'alex',text:'Alex delivered clear, thoughtful work.',originalRating:3,rating:4,calibrationReason:'Consistent impact across projects',revision:2};s.summaries.push(summary);
- s.packets.push({id:randomUUID(),cycleId:c.id,subjectId:'alex',version:1,releasedAt:at(-4),summary:summary.text,originalRating:3,rating:4,calibrationReason:summary.calibrationReason,feedback:feedbackProjection(s,c,'alex')});
+ s.packets.push({id:randomUUID(),cycleId:c.id,subjectId:'alex',version:1,releasedAt:at(-4),summary:summary.text,originalRating:3,rating:4,calibrationReason:summary.calibrationReason,feedback:feedbackForRelease(s,c,'alex')});
  }
  }
  const draft=s.assignments.find(a=>a.cycleId==='autumn-growth'&&a.authorId==='alex'&&a.type==='self')!;
