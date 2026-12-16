@@ -300,8 +300,43 @@ export async function verifyCompanyLaunch(
     await expect(recipient.getByText(summary)).toBeVisible();
     await expect(recipient.getByText('Acknowledged',{exact:true})).toBeVisible();
     await shot(recipient,'phone-result-after-restart');
+
+    const updateDirectory=async(data:Record<string,unknown>)=>{
+      const result=await hr.request.post(origin+'/api/workspace',{headers:authHeaders,data});
+      assert.equal(result.status(),200);
+      return result.json();
+    };
+    const currentEmployee=async()=>{
+      const {people}=await snapshot(hr);
+      const person=people.find((p:{id:string})=>p.id===record.id);
+      assert.ok(person);
+      return person;
+    };
+    const assertResetRejected=async(token:string,reason:string)=>{
+      const result=await desktop.request.post(origin+'/api/auth/redeem',{
+        headers:authHeaders,data:{token,kind:'reset',password:password+'-reset'},
+      });
+      assert.equal(result.status(),400,reason);
+      assert.equal((await result.json()).error,'TOKEN_INVALID_OR_EXPIRED');
+      assert.equal(result.headers()['set-cookie'],undefined);
+    };
+    const beforeDeactivation=await requestReset();
+    await updateDirectory({...await currentEmployee(),command:'person.update',active:false});
+    await updateDirectory({...await currentEmployee(),command:'person.update',active:true});
+    await assertResetRejected(beforeDeactivation.token,'Reinstating access keeps the previous grant invalid');
+
+    const beforeImport=await requestReset();
+    const {name,team,title}=await currentEmployee();
+    const csv='email,full_name,team,title,manager_email,role,active\n'+[employeeEmail,name,team,title,'','manager','true'].join(',');
+    const preview=await updateDirectory({command:'people.preview',csv});
+    assert.deepEqual(preview.errors,[]);
+    await updateDirectory({command:'people.apply',csv,directoryVersion:preview.directoryVersion});
+    assert.equal((await currentEmployee()).role,'manager');
+    await assertResetRejected(beforeImport.token,'A CSV role change invalidates the previous grant');
+
+    await login(recipient,employeeEmail);
     const {link:resetLink,token:freshResetToken}=await requestReset();
-    assert.ok(freshResetToken!==earlierReset.token,'The new reset link contains a fresh token');
+    assert.ok(![earlierReset.token,beforeDeactivation.token,beforeImport.token].includes(freshResetToken),'The new reset link contains a fresh token');
     await desktop.goto(resetLink);
     await desktop.getByLabel('Password').fill(password+'-reset');
     const [redeemed]=await Promise.all([
@@ -310,6 +345,7 @@ export async function verifyCompanyLaunch(
     ]);
     assert.equal(redeemed.status(),200);
     await expect(desktop.getByRole('heading',{name:'Overview',exact:true})).toBeVisible();
+    assert.equal((await snapshot(desktop)).me.role,'manager');
     assert.equal((await recipient.request.get(origin+'/api/workspace')).status(),401);
     await recipient.goto(resetLink);
     await recipient.getByLabel('Password').fill(password);
@@ -321,6 +357,7 @@ export async function verifyCompanyLaunch(
     assert.equal((await replayed.json()).error,'TOKEN_INVALID_OR_EXPIRED');
     await expect(recipient.getByRole('main').getByRole('alert')).toContainText('expired or was already used');
     await expect.poll(()=>aws.writes).toBe(1);
+    console.log('PASS: directory reinstatement and CSV role changes invalidate earlier grants; a new grant reflects current access.');
     console.log('PASS: auth routes revoke the earlier reset link, keep the installed password valid and accept a fresh reset link once.');
     console.log('PASS: empty company setup, Firebase tenant, managed invite and release inbox, first reviews, protected advice and persisted result after restart.');
   } finally {

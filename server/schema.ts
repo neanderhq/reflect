@@ -22,6 +22,6 @@ export const adviceRequests = entity<AdviceRequest>('advice_requests');
 export const audits = entity<Audit>('audit_events');
 export const notices = entity<Notice>('notification_outbox');
 export const sessions = pgTable('sessions', { hash: text('hash').primaryKey(), companyId: text('company_id').notNull().references(()=>companies.id), personId: text('person_id').notNull(), version: integer('version').notNull(), expires: timestamp('expires',{withTimezone:true}).notNull() }, t=>[index('sessions_expiry').on(t.expires)]);
-export const tokens = pgTable('auth_tokens', { hash: text('hash').primaryKey(), companyId: text('company_id').notNull().references(()=>companies.id), personId: text('person_id').notNull(), kind: text('kind').notNull(), sealed: text('sealed').notNull(), expires: timestamp('expires',{withTimezone:true}).notNull() });
+export const tokens = pgTable('auth_tokens', { hash: text('hash').primaryKey(), companyId: text('company_id').notNull().references(()=>companies.id), personId: text('person_id').notNull(), kind: text('kind').notNull(), sealed: text('sealed').notNull(), expires: timestamp('expires',{withTimezone:true}).notNull(), version: integer('version') });
 export const throttles = pgTable('auth_throttles', { key: text('key').primaryKey(), count: integer('count').notNull(), expires: timestamp('expires',{withTimezone:true}).notNull() });
 export const tables = { people, templates, cycles, assignments, nominations, summaries, packets, acknowledgments, goals, actions, adviceRequests, audits, notices };

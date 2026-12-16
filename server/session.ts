@@ -3,7 +3,7 @@ import { and, eq, gt, sql } from 'drizzle-orm';
 import { Database, getDb, waitForDbReady } from './db';
 import { sessions, throttles, tokens, people } from './schema';
 import { verifyNativeSession } from './native-auth';
-import { Actor, State, requireThat } from './model';
+import { Actor, Person, State, requireThat } from './model';
 const scrypt=(password:string,salt:string,length:number)=>new Promise<Buffer>((resolve,reject)=>rawScrypt(password,salt,length,{N:32768,r:8,p:1,maxmem:64*1024*1024},(error,key)=>error?reject(error):resolve(key)));
 export const digest=(v:string)=>createHash('sha256').update(v).digest('hex');
 export const secret=()=>randomBytes(32).toString('base64url');
@@ -53,7 +53,9 @@ export async function checkSessionInTransaction(actor:Actor,db:Database,s:State)
 function encryptionKey(){const key=process.env.AUTH_TOKEN_KEY;requireThat(key&&key.length>=24,'TOKEN_KEY_NOT_CONFIGURED',503);return createHash('sha256').update(key).digest();}
 export function seal(raw:string) {const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',encryptionKey(),iv);const encrypted=Buffer.concat([cipher.update(raw,'utf8'),cipher.final()]);return Buffer.concat([iv,cipher.getAuthTag(),encrypted]).toString('base64url');}
 export function unseal(raw:string){const data=Buffer.from(raw,'base64url'),decipher=createDecipheriv('aes-256-gcm',encryptionKey(),data.subarray(0,12));decipher.setAuthTag(data.subarray(12,28));return Buffer.concat([decipher.update(data.subarray(28)),decipher.final()]).toString('utf8');}
-export async function issueToken(db:Database,companyId:string,personId:string,kind:'invite'|'reset') {
- await db.delete(tokens).where(and(eq(tokens.companyId,companyId),eq(tokens.personId,personId),eq(tokens.kind,kind)));
- const value=secret(),hash=digest(value);await db.insert(tokens).values({hash,companyId,personId,kind,sealed:seal(value),expires:new Date(Date.now()+3600000)});return {value,hash};
+export async function issueToken(db:Database,companyId:string,person:Pick<Person,'id'|'authVersion'>,kind:'invite'|'reset') {
+ await db.delete(tokens).where(and(eq(tokens.companyId,companyId),eq(tokens.personId,person.id),eq(tokens.kind,kind)));
+ const value=secret(),hash=digest(value);
+ await db.insert(tokens).values({hash,companyId,personId:person.id,version:person.authVersion,kind,sealed:seal(value),expires:new Date(Date.now()+3600000)});
+ return {value,hash};
 }
