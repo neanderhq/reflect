@@ -1,6 +1,6 @@
 import { pgTable, text, jsonb, primaryKey, timestamp, integer, index, uniqueIndex, check } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
-import type { Person, Template, Cycle, Assignment, Nomination, Summary, Packet, Acknowledgment, DevelopmentAction, DevelopmentGoal, AdviceRequest, Audit, Notice } from './model';
+import type { Person, Template, Cycle, Assignment, Nomination, Summary, StoredPacket, Acknowledgment, DevelopmentAction, DevelopmentGoal, AdviceRequest, Audit, Notice } from './model';
 export const companies = pgTable('companies', { id: text('id').primaryKey(), name: text('name').notNull() });
 export const DEMO_COMPANY = 'reflect-demo';
 const entity = <T>(name: string) => pgTable(name, { companyId: text('company_id').notNull().references(()=>companies.id), id: text('id').notNull(), data: jsonb('data').$type<T>().notNull() }, t=>[primaryKey({columns:[t.companyId,t.id]})]);
@@ -14,7 +14,7 @@ export const assignments = pgTable('assignments', { companyId:text('company_id')
 ]);
 export const nominations = entity<Nomination>('nominations');
 export const summaries = entity<Summary>('summaries');
-export const packets = entity<Packet>('packets');
+export const packets = entity<StoredPacket>('packets');
 export const acknowledgments = entity<Acknowledgment>('acknowledgments');
 export const goals = entity<DevelopmentGoal>('development_goals');
 export const actions = entity<DevelopmentAction>('development_actions');

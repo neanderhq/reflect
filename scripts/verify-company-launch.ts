@@ -42,6 +42,8 @@ export async function verifyCompanyLaunch(
   };
   const press=async(locator:Locator)=>locator.press('Enter');
   const view=async(page:Page,menu:string|RegExp,heading:string)=>{
+    const toggle = page.getByRole('button', { name: 'Open navigation' });
+    if (await toggle.isVisible()) await press(toggle);
     await press(page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:menu,exact:typeof menu==='string'}));
     await expect(page.getByRole('heading',{name:heading,exact:true})).toBeVisible();
   };
