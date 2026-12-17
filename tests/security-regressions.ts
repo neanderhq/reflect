@@ -12,11 +12,12 @@ import { type Database, setTestDb, persistState, loadState } from '../server/db'
 import { emptyState, reviewTypes, type Person, type Cycle } from '../server/model';
 import { generate, enqueue } from '../server/service';
 import { workspace } from '../server/policy';
-import { passwordHash, verifyPassword, newSession } from '../server/session';
+import { digest, passwordHash, verifyPassword, newSession } from '../server/session';
 import { body as parseBody } from '../server/http';
 import { useIdentityFixture } from './support/identity';
 import { GET as getWorkspace, POST as postWorkspace } from '../app/api/workspace/route';
 import { GET as getExport } from '../app/api/export/route';
+import { POST as postAuth } from '../app/api/auth/[action]/route';
 
 // No server or email provider is started. Every record belongs to this disposable fixture.
 async function main() {
@@ -56,6 +57,12 @@ try {
   s.notices.push({...s.notices[0],id:'legacy-reminder',kind:'reminder',key:`reminder:${legacyId}:${c.reviewDue}`,due:c.reviewDue});
   await persistState(db,company,emptyState(),s);
   const isolated=emptyState();isolated.people=[person('isolation-employee')];await persistState(db,otherCompany,emptyState(),isolated);
+  const legacyGrant='synthetic-legacy-grant';
+  await client.query(
+    `INSERT INTO auth_tokens (hash, company_id, person_id, kind, sealed, expires)
+     VALUES ($1, $2, $3, 'reset', 'fixture-ciphertext', now() + interval '1 hour')`,
+    [digest(legacyGrant),company,peer.id],
+  );
   await migrate(embedded,{migrationsFolder:'drizzle'});
   await migrate(embedded,{migrationsFolder:'drizzle'});
   const migrated=await loadState(db,company),assignment=migrated.assignments[0];
@@ -107,6 +114,13 @@ try {
   function request(path:string,cookie?:string,input?:unknown) {
     return new NextRequest(`http://127.0.0.1:3000${path}`,{method:input?'POST':'GET',headers:{...(cookie?{cookie:`lattice_session=${cookie}`} : {}),origin:'http://127.0.0.1:3000','x-lattice-request':'1',...(input?{'content-type':'application/json'}:{})},...(input?{body:JSON.stringify(input)}:{})});
   }
+  const legacyRedemption=await postAuth(request('/api/auth/redeem',undefined,{
+    token:legacyGrant,kind:'reset',password:'synthetic-fixture-password',
+  }),{params:Promise.resolve({action:'redeem'})});
+  assert.equal(legacyRedemption.status,400);
+  assert.deepEqual(await legacyRedemption.json(),{error:'TOKEN_INVALID_OR_EXPIRED'});
+  assert.equal(legacyRedemption.cookies.get('lattice_session'),undefined);
+  console.log('PASS: credential grants issued before version tracking cannot create a session');
   assert.equal((await getWorkspace(request('/api/workspace'))).status,401);
   for(const cookie of [undefined,'invalid-session']){
     let pulls=0;

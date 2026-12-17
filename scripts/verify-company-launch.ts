@@ -42,6 +42,8 @@ export async function verifyCompanyLaunch(
   };
   const press=async(locator:Locator)=>locator.press('Enter');
   const view=async(page:Page,menu:string|RegExp,heading:string)=>{
+    const toggle = page.getByRole('button', { name: 'Open navigation' });
+    if (await toggle.isVisible()) await press(toggle);
     await press(page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:menu,exact:typeof menu==='string'}));
     await expect(page.getByRole('heading',{name:heading,exact:true})).toBeVisible();
   };
@@ -58,9 +60,34 @@ export async function verifyCompanyLaunch(
     assert.equal(result.status(),200,await result.text());
     return result.json();
   };
+  const authHeaders={origin,'X-Lattice-Request':'1'};
+  const authResponse=(page:Page,action:'invite'|'redeem')=>
+    page.waitForResponse(r=>r.url()===`${origin}/api/auth/${action}`&&r.request().method()==='POST');
+  const resetSubject='Reset your Reflect password';
+  const resetMailCount=()=>aws.inbox.filter(mail=>
+    mail.Destination.ToAddresses.includes(employeeEmail)&&mail.Content.Simple.Subject.Data===resetSubject,
+  ).length;
+  const resetTokens=new Set<string>();
+  const requestReset=async()=>{
+    const before=resetMailCount();
+    const recovery=await desktop.request.post(origin+'/api/auth/recover',{
+      headers:authHeaders,data:{company,email:employeeEmail},
+    });
+    assert.equal(recovery.status(),200);
+    await aws.tick(origin);
+    assert.ok(resetMailCount()>before,'Recovery delivers a new reset email to the employee');
+    const link=new URL(aws.link(employeeEmail,resetSubject));
+    assert.equal(link.origin,origin);
+    assert.equal(link.searchParams.get('kind'),'reset');
+    const token=link.searchParams.get('token');
+    assert.ok(token,'Fixture reset link contains a token');
+    assert.ok(!resetTokens.has(token),'The new reset link contains a fresh token');
+    resetTokens.add(token);
+    return {link:link.href,token};
+  };
   try {
     await desktop.goto(origin);
-    await expect(desktop.getByRole('heading',{name:'Sign in'})).toBeVisible();
+    await expect(desktop.getByRole('heading',{name:'Welcome back'})).toBeVisible();
     await expect(desktop.locator('[data-slot="card"] input').first()).toBeVisible();
     await shot(desktop,'desktop-normal-entry');
 
@@ -127,8 +154,13 @@ export async function verifyCompanyLaunch(
       command:'person.create',name:'Duplicate',email:employeeEmail,role:'employee',team:'',title:'',
     }});
     assert.equal(error.status(),409);
+    const earlierReset=await requestReset();
     for (const name of [manager,employee]) {
-      await press(hr.getByRole('button',{name:'Invite '+name}));
+      const [invitation]=await Promise.all([
+        authResponse(hr,'invite'),
+        press(hr.getByRole('button',{name:'Invite '+name})),
+      ]);
+      assert.equal(invitation.status(),200);
       await expect(hr.getByRole('dialog',{name:'Invitation queued'})).toContainText('Only the addressed recipient');
       await hr.keyboard.press('Escape');
     }
@@ -180,6 +212,16 @@ export async function verifyCompanyLaunch(
     }
     await accept(colleague,managerInvite,managerEmail,'manager');
     await accept(recipient,employeeInvite,employeeEmail,'employee');
+    const revoked=await desktop.request.post(origin+'/api/auth/redeem',{
+      headers:authHeaders,data:{token:earlierReset.token,kind:'reset',password:password+'-reset'},
+    });
+    assert.equal(revoked.status(),400,'Invitation redemption revokes the earlier reset link');
+    assert.equal((await revoked.json()).error,'TOKEN_INVALID_OR_EXPIRED');
+    const signedIn=await fetch(origin+'/api/auth/login',{
+      method:'POST',headers:{...authHeaders,'Content-Type':'application/json'},
+      body:JSON.stringify({company,email:employeeEmail,password}),
+    });
+    assert.equal(signedIn.status,200,'The password installed by the invitation still works');
     const assignmentIds = new Set((await snapshot(recipient)).assignments.map((assignment:{id:string})=>assignment.id));
     for (const subject of ['You have a review to complete','Reminder: a review is due soon']) {
       const taskLink = new URL(aws.link(employeeEmail,subject));
@@ -269,23 +311,75 @@ export async function verifyCompanyLaunch(
     await expect(recipient.getByText(summary)).toBeVisible();
     await expect(recipient.getByText('Acknowledged',{exact:true})).toBeVisible();
     await shot(recipient,'phone-result-after-restart');
-    const recovery = await desktop.request.post(origin+'/api/auth/recover',{
-      headers:{origin,'X-Lattice-Request':'1'},data:{company,email:employeeEmail},
-    });
-    assert.equal(recovery.status(),200);
-    await aws.tick(origin);
-    const resetLink=aws.link(employeeEmail,'Reset your Reflect password');
-    assert.equal(new URL(resetLink).searchParams.get('kind'),'reset');
+
+    const updateDirectory=async(data:Record<string,unknown>)=>{
+      const result=await hr.request.post(origin+'/api/workspace',{headers:authHeaders,data});
+      assert.equal(result.status(),200);
+      return result.json();
+    };
+    const currentEmployee=async()=>{
+      const {people}=await snapshot(hr);
+      const person=people.find((p:{id:string})=>p.id===record.id);
+      assert.ok(person);
+      return person;
+    };
+    const assertResetRejected=async(token:string,reason:string)=>{
+      const result=await desktop.request.post(origin+'/api/auth/redeem',{
+        headers:authHeaders,data:{token,kind:'reset',password:password+'-reset'},
+      });
+      assert.equal(result.status(),400,reason);
+      assert.equal((await result.json()).error,'TOKEN_INVALID_OR_EXPIRED');
+      assert.equal(result.headers()['set-cookie'],undefined);
+    };
+    const beforeDeactivation=await requestReset();
+    await updateDirectory({...await currentEmployee(),command:'person.update',active:false});
+    const inactiveEmployee=await currentEmployee();
+    assert.equal(inactiveEmployee.active,false);
+    await updateDirectory({...inactiveEmployee,command:'person.update',active:true});
+    assert.equal((await currentEmployee()).active,true);
+    await assertResetRejected(beforeDeactivation.token,'Reinstating access keeps the previous grant invalid');
+
+    // Restore the manager removed by the review visibility check before issuing the grant.
+    await updateDirectory({...await currentEmployee(),command:'person.update',managerId:managerRecord.id});
+    const {name,team,title,role,managerId,active}=await currentEmployee();
+    assert.equal(role,'employee');
+    assert.equal(managerId,managerRecord.id);
+    assert.equal(active,true);
+    const beforeImport=await requestReset();
+    const csv='email,full_name,team,title,manager_email,role,active\n'+[employeeEmail,name,team,title,managerEmail,'manager',String(active)].join(',');
+    const preview=await updateDirectory({command:'people.preview',csv});
+    assert.deepEqual(preview.errors,[]);
+    await updateDirectory({command:'people.apply',csv,directoryVersion:preview.directoryVersion});
+    const importedEmployee=await currentEmployee();
+    assert.equal(importedEmployee.role,'manager');
+    assert.equal(importedEmployee.managerId,managerId,'The CSV role change preserves the assigned manager');
+    assert.equal(importedEmployee.active,active,'The CSV role change preserves active status');
+    await assertResetRejected(beforeImport.token,'A CSV role change invalidates the previous grant');
+
+    await login(recipient,employeeEmail);
+    const {link:resetLink}=await requestReset();
     await desktop.goto(resetLink);
     await desktop.getByLabel('Password').fill(password+'-reset');
-    await press(desktop.getByRole('button',{name:'Set a password',exact:true}));
+    const [redeemed]=await Promise.all([
+      authResponse(desktop,'redeem'),
+      press(desktop.getByRole('button',{name:'Set a password',exact:true})),
+    ]);
+    assert.equal(redeemed.status(),200);
     await expect(desktop.getByRole('heading',{name:'Overview',exact:true})).toBeVisible();
+    assert.equal((await snapshot(desktop)).me.role,'manager');
     assert.equal((await recipient.request.get(origin+'/api/workspace')).status(),401);
     await recipient.goto(resetLink);
     await recipient.getByLabel('Password').fill(password);
-    await press(recipient.getByRole('button',{name:'Set a password',exact:true}));
+    const [replayed]=await Promise.all([
+      authResponse(recipient,'redeem'),
+      press(recipient.getByRole('button',{name:'Set a password',exact:true})),
+    ]);
+    assert.equal(replayed.status(),400);
+    assert.equal((await replayed.json()).error,'TOKEN_INVALID_OR_EXPIRED');
     await expect(recipient.getByRole('main').getByRole('alert')).toContainText('expired or was already used');
     await expect.poll(()=>aws.writes).toBe(1);
+    console.log('PASS: directory reinstatement and a role-only CSV change invalidate earlier grants. A new grant reflects current access.');
+    console.log('PASS: auth routes revoke the earlier reset link, keep the installed password valid and accept a fresh reset link once.');
     console.log('PASS: empty company setup, Firebase tenant, managed invite and release inbox, first reviews, protected advice and persisted result after restart.');
   } finally {
     await Promise.all([hr,recipient,colleague,desktop].map(page=>page.close()));

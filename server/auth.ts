@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
-import { and, eq, ne, sql, gt } from 'drizzle-orm';
+import { and, eq, ne, sql, gt, inArray } from 'drizzle-orm';
 import { getDb, transaction, loadState, persistState, uniqueEmail, waitForDbReady, Database } from './db';
 import { Actor, AppError, email, id, text, requireThat, emptyState } from './model';
 import { companies, DEMO_COMPANY, people, sessions, tokens } from './schema';
@@ -89,12 +89,12 @@ export async function setup(input:Record<string,unknown>) {
 }
 export async function invite(actor:Actor,input:Record<string,unknown>) {
  await throttle('invite:'+actor.companyId+':'+actor.personId,30);
- return transaction(actor.companyId,async(s,db)=>{await checkSessionInTransaction(actor,db,s);const p=member(s,actor.personId);hr(p);const person=s.people.find(x=>x.id===input.personId&&x.active);requireThat(person,'NOT_FOUND',404);requireThat(!person.managedUid&&!person.passwordHash,'ALREADY_ACTIVATED',409);const issued=await issueToken(db,actor.companyId,person.id,'invite');enqueue(s,person.id,'invite',issued.hash,'/login');audit(s,p,'invite.created',person.id);return {ok:true,...(process.env.APP_ENV==='synthetic'&&process.env.NODE_ENV!=='production'&&!process.env.DATABASE_URL&&person.email.endsWith('.test')?{syntheticLink:`/login?token=${issued.value}&kind=invite`}:{})};});
+ return transaction(actor.companyId,async(s,db)=>{await checkSessionInTransaction(actor,db,s);const p=member(s,actor.personId);hr(p);const person=s.people.find(x=>x.id===input.personId&&x.active);requireThat(person,'NOT_FOUND',404);requireThat(!person.managedUid&&!person.passwordHash,'ALREADY_ACTIVATED',409);const issued=await issueToken(db,actor.companyId,person,'invite');enqueue(s,person.id,'invite',issued.hash,'/login');audit(s,p,'invite.created',person.id);return {ok:true,...(process.env.APP_ENV==='synthetic'&&process.env.NODE_ENV!=='production'&&!process.env.DATABASE_URL&&person.email.endsWith('.test')?{syntheticLink:`/login?token=${issued.value}&kind=invite`}:{})};});
 }
 export async function recover(input:Record<string,unknown>,headers?:Headers) {
  const address=email(input.email),companyId=id(input.company);
  await throttlePair('recover:'+companyId+':'+address,4,clientBucket('recover',headers)??'global-recover',100);
- try{return await transaction(companyId,async(s,db)=>{const p=s.people.find(x=>x.email===address&&x.active);if(!p)return{ok:true};const issued=await issueToken(db,companyId,p.id,'reset');enqueue(s,p.id,'reset',issued.hash,'/login');return{ok:true,...(process.env.APP_ENV==='synthetic'&&process.env.NODE_ENV!=='production'&&!process.env.DATABASE_URL&&address.endsWith('.test')?{syntheticLink:`/login?token=${issued.value}&kind=reset`}:{})};});}catch(e){if(e instanceof AppError&&e.code==='NOT_FOUND')return{ok:true};throw e;}
+ try{return await transaction(companyId,async(s,db)=>{const p=s.people.find(x=>x.email===address&&x.active);if(!p)return{ok:true};const issued=await issueToken(db,companyId,p,'reset');enqueue(s,p.id,'reset',issued.hash,'/login');return{ok:true,...(process.env.APP_ENV==='synthetic'&&process.env.NODE_ENV!=='production'&&!process.env.DATABASE_URL&&address.endsWith('.test')?{syntheticLink:`/login?token=${issued.value}&kind=reset`}:{})};});}catch(e){if(e instanceof AppError&&e.code==='NOT_FOUND')return{ok:true};throw e;}
 }
 export async function redeem(input:Record<string,unknown>,headers?:Headers) {
  const value=text(input.token,100),kind=text(input.kind,20);requireThat(kind==='invite'||kind==='reset');
@@ -111,6 +111,25 @@ export async function redeem(input:Record<string,unknown>,headers?:Headers) {
  }
  const password=validatePassword(input.password);
  requireThat(token,'TOKEN_INVALID_OR_EXPIRED',400);
- return transaction(token.companyId,async(s,db)=>{const consumed=await db.delete(tokens).where(and(eq(tokens.hash,token.hash),gt(tokens.expires,new Date()))).returning();requireThat(consumed.length,'TOKEN_INVALID_OR_EXPIRED',400);const p=member(s,token.personId);p.managedUid=kind==='reset'?await recoverIdentity(p.email,password,p.managedUid):await claimIdentity(p.email,password);p.passwordHash='';p.authVersion++;await db.delete(sessions).where(and(eq(sessions.companyId,token.companyId),eq(sessions.personId,p.id)));audit(s,p,'password.changed',p.id);for(const n of s.notices.filter(n=>n.recipientId===p.id&&(n.kind==='invite'||n.kind==='reset')))n.status='stale';return newSession(db,{companyId:token.companyId,personId:p.id},p.authVersion);});
+ return transaction(token.companyId,async(s,db)=>{
+   const [consumed]=await db.delete(tokens).where(and(
+     eq(tokens.hash,hash),eq(tokens.companyId,token.companyId),eq(tokens.kind,kind),gt(tokens.expires,new Date()),
+   )).returning();
+   requireThat(consumed,'TOKEN_INVALID_OR_EXPIRED',400);
+   const p=member(s,consumed.personId);
+   requireThat(consumed.version!==null&&consumed.version===p.authVersion,'TOKEN_INVALID_OR_EXPIRED',400);
+   await db.delete(tokens).where(and(
+     eq(tokens.companyId,token.companyId),
+     eq(tokens.personId,p.id),
+     inArray(tokens.kind,['invite','reset']),
+   ));
+   p.managedUid=kind==='reset'?await recoverIdentity(p.email,password,p.managedUid):await claimIdentity(p.email,password);
+   p.passwordHash='';
+   p.authVersion++;
+   await db.delete(sessions).where(and(eq(sessions.companyId,token.companyId),eq(sessions.personId,p.id)));
+   audit(s,p,'password.changed',p.id);
+   for(const n of s.notices.filter(n=>n.recipientId===p.id&&(n.kind==='invite'||n.kind==='reset')))n.status='stale';
+   return newSession(db,{companyId:token.companyId,personId:p.id},p.authVersion);
+ });
 }
 export async function logout(actor:Actor) {await waitForDbReady();await getDb().delete(sessions).where(eq(sessions.hash,actor.sessionHash!));}

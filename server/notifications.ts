@@ -72,7 +72,7 @@ export async function runOutbox(provider:MailProvider=disabledMail) {
  if(!claim)break;
  // Company row lock serializes the final validity check and dispatch against submissions/closure.
  await transaction(tenant.id,async(s,db)=>{stale(s);const n=s.notices.find(n=>n.id===claim.id&&n.claim===claim.claim&&n.status==='claimed');if(!n)return;const p=s.people.find(p=>p.id===n.recipientId&&p.active);if(!p){n.status='stale';return;}let href=n.href;
- if(n.kind==='invite'||n.kind==='reset'){const [token]=await db.select().from(tokens).where(and(eq(tokens.hash,n.key),eq(tokens.companyId,tenant.id),eq(tokens.personId,p.id),eq(tokens.kind,n.kind),gt(tokens.expires,new Date())));if(!token){n.status='stale';delete n.claim;return;}href=`/login?token=${unseal(token.sealed)}&kind=${n.kind}`;}
+ if(n.kind==='invite'||n.kind==='reset'){const [token]=await db.select().from(tokens).where(and(eq(tokens.hash,n.key),eq(tokens.companyId,tenant.id),eq(tokens.personId,p.id),eq(tokens.kind,n.kind),eq(tokens.version,p.authVersion),gt(tokens.expires,new Date())));if(!token){n.status='stale';delete n.claim;return;}href=`/login?token=${unseal(token.sealed)}&kind=${n.kind}`;}
  // An attempted row without a format predates the layout change. Uncertain
  // claims never reach dispatch. Use the chosen format again on a safe retry.
  const emailFormat = n.emailFormat ?? (n.attempts === 0 ? 2 : 1);
