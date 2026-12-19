@@ -30,7 +30,7 @@ export async function sparePort() {
   return port;
 }
 
-export async function startAuthFixture(runtimeHost = '127.0.0.1') {
+export async function startAuthFixture(runtimeHost = '127.0.0.1', nodeArgs: string[] = []) {
   const directory = await mkdtemp(join(tmpdir(), 'reflect-auth-'));
   const [authPort, hub, logging] = await Promise.all([sparePort(), sparePort(), sparePort()]);
   const projectId = 'demo-reflect-' + randomUUID().slice(0,8);
@@ -42,6 +42,7 @@ export async function startAuthFixture(runtimeHost = '127.0.0.1') {
   }}));
   const log = await open(logPath,'wx+',0o600);
   const processHandle = spawn(process.execPath,[
+    ...nodeArgs,
     require.resolve('firebase-tools/lib/bin/firebase.js'),'emulators:start','--only','auth','--project',projectId,'--config',config,
   ],{cwd:directory,env:{...process.env,CI:'true',FIREBASE_CLI_DISABLE_UPDATE_CHECK:'true'},stdio:['ignore',log.fd,log.fd]});
   const previous = process.env.FIREBASE_AUTH_EMULATOR_HOST;

@@ -9,14 +9,15 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { chromium, expect, type Browser, type Page } from '@playwright/test';
 import { syntheticState } from '../server/synthetic';
+import { galleryClock as clock, galleryClockArgs } from './gallery-clock';
 import { seedTemplate } from './seed-template';
 import { sparePort, startAuthFixture } from './service-fixtures';
 import { openView, signIn } from './verify-workspace-interactions';
 
 const exec = promisify(execFile);
 const frame = { width: 1440, height: 1000 };
-const clock = new Date('2026-12-09T12:00:00Z');
 const advice = 'How can I make project updates clearer?';
+const historyCycle = { id: 'spring-history', name: 'Spring review history' };
 const password = 'Reflect-gallery-fixture-2026!';
 const output = resolve('.neander/screenshots');
 const childEnv = {
@@ -67,6 +68,8 @@ function galleryState(hash: string) {
   let sequence = 1000;
   const id = () => '00000000-0000-4000-8000-' + String(--sequence).padStart(12, '0');
   const state = syntheticState(hash, clock.getTime(), id);
+  const history = state.cycles.find(cycle => cycle.id === historyCycle.id)!;
+  history.status = 'closed';
   state.adviceRequests.push({
     id: id(), requesterId: 'alex', recipientId: 'blair', question: advice,
     createdAt: clock.toISOString(), status: 'pending',
@@ -125,8 +128,20 @@ async function capture(browser: Browser, origin: string, signal: AbortSignal) {
   const hr = await shotPage();
   await signIn(hr, origin, 'hr@reflect.test', password);
   await expect(hr.getByText('Write your self reflection', { exact: true })).toBeVisible();
-  await expect(hr.getByText('Autumn growth reviews', { exact: true }).first()).toBeVisible();
+  const deadlines = hr.getByText('Coming up', { exact: true }).locator('../..');
+  await expect(deadlines.getByText('Autumn growth reviews', { exact: true })).toBeVisible();
+  await expect(deadlines.getByText(historyCycle.name, { exact: true })).toHaveCount(0);
   await shot(hr, 'cover');
+
+  const change = async (command: string, values: Record<string, unknown>) => {
+    const response = await hr.request.post(origin + '/api/workspace', {
+      headers: { origin, 'X-Lattice-Request': '1' }, data: { command, ...values },
+    });
+    assert.equal(response.status(), 200, 'Prepare the fictional closeout: ' + command);
+  };
+  await change('cycle.status', {
+    id: historyCycle.id, revision: 0, status: 'open', reason: 'Review first-release readiness',
+  });
 
   const employee = await shotPage();
   await signIn(employee, origin, 'alex@reflect.test', password);
@@ -145,21 +160,23 @@ async function capture(browser: Browser, origin: string, signal: AbortSignal) {
   await shot(employee, 'development-goal-from-results');
 
   for (const subjectId of ['blair', 'casey']) {
-    const response = await hr.request.post(origin + '/api/workspace', {
-      headers: { origin, 'X-Lattice-Request': '1' },
-      data: { command: 'summary', cycleId: 'spring-history', subjectId,
-        text: 'Fictional evidence for the closeout check.', rating: 3, revision: 0 },
+    await change('summary', {
+      cycleId: historyCycle.id, subjectId, text: 'Fictional evidence for the closeout check.', rating: 3, revision: 0,
     });
-    assert.equal(response.status(), 200, 'Create the fictional closeout summary');
   }
+  await hr.reload();
   await openView(hr, 'Cycles', 'Review cycles');
-  const cycle = 'Spring review history';
+  const cycle = historyCycle.name;
+  const readyParticipants = ['Blair Patel', 'Casey Rossi'];
+  for (const name of readyParticipants) {
+    await expect(hr.getByRole('button', { name: `View / edit summary — ${name}, ${cycle}` })).toBeVisible();
+  }
   await hr.getByRole('button', { name: 'Cycle closeout — ' + cycle }).press('Enter');
   const queue = hr.getByRole('dialog', { name: 'Cycle closeout · ' + cycle });
   await expect(queue.getByText('Ready', { exact: true })).toHaveCount(2);
   await expect(queue.getByText('Manager summary is missing').first()).toBeVisible();
   await expect(queue.getByText('Version 1', { exact: true })).toBeVisible();
-  for (const name of ['Blair Patel', 'Casey Rossi']) {
+  for (const name of readyParticipants) {
     const checkbox = queue.getByRole('checkbox', { name });
     await checkbox.check();
     await expect(checkbox).toBeChecked();
@@ -218,10 +235,10 @@ async function main() {
     await exec(process.execPath, ['.neander/migrate.mjs'], { env: { ...childEnv, DATABASE_URL: databaseUrl }, timeout: 40000 });
     assert.deepEqual(await seedTemplate(databaseUrl, password, galleryState), { created: true });
 
-    auth = await startAuthFixture();
+    auth = await startAuthFixture(undefined, galleryClockArgs);
     const port = await sparePort();
     const origin = 'http://127.0.0.1:' + port;
-    app = spawn(process.execPath, ['server.js'], {
+    app = spawn(process.execPath, [...galleryClockArgs, 'server.js'], {
       cwd: '.next/standalone',
       env: {
         ...childEnv, ...auth.environment, NODE_ENV: 'production', HOSTNAME: '127.0.0.1', PORT: String(port),
