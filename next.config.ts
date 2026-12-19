@@ -7,7 +7,7 @@ export default function config(phase: string): NextConfig {
   return {
     output: 'standalone',
     outputFileTracingExcludes: {'/*':['./.pglite/**/*','./.test-data/**/*','./.env','./.env.*']},
-    serverExternalPackages: ['pg', '@electric-sql/pglite'],
+    serverExternalPackages: ['pg', '@electric-sql/pglite', '@aws-sdk/client-scheduler'],
     async headers() {
       return [{
         source: '/:path*',
