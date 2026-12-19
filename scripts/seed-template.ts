@@ -9,7 +9,7 @@ import { passwordHash } from '../server/session';
 import { syntheticState } from '../server/synthetic';
 
 export const DEMO_COMPANY = schema.DEMO_COMPANY;
-export async function seedTemplate(databaseUrl = process.env.DATABASE_URL, password = process.env.DEMO_PASSWORD) {
+export async function seedTemplate(databaseUrl = process.env.DATABASE_URL, password = process.env.DEMO_PASSWORD, createState = syntheticState) {
   if (!databaseUrl || !password) throw new Error('DATABASE_URL and DEMO_PASSWORD are required');
   const pool = new Pool({ connectionString: databaseUrl, connectionTimeoutMillis: 10000 });
   try {
@@ -18,7 +18,7 @@ export async function seedTemplate(databaseUrl = process.env.DATABASE_URL, passw
       const inserted = await tx.insert(schema.companies).values({ id: DEMO_COMPANY, name: 'Reflect Demo' })
         .onConflictDoNothing().returning();
       if (!inserted.length) return { created: false };
-      const state = syntheticState(await passwordHash(password));
+      const state = createState(await passwordHash(password));
       // These stable sign-in IDs are routed to the SES simulator, not emailed directly.
       for (const person of state.people) person.email = `${person.id}@reflect.test`;
       // Do not seed queued email or inherit the delivered application's provider accounts.

@@ -23,14 +23,14 @@ async function listen(server: ReturnType<typeof createServer>) {
   return address.port;
 }
 
-async function sparePort() {
+export async function sparePort() {
   const server = createServer();
   const port = await listen(server);
   await new Promise<void>(resolve => server.close(() => resolve()));
   return port;
 }
 
-export async function startAuthFixture(runtimeHost = '127.0.0.1') {
+export async function startAuthFixture(runtimeHost = '127.0.0.1', nodeArgs: string[] = []) {
   const directory = await mkdtemp(join(tmpdir(), 'reflect-auth-'));
   const [authPort, hub, logging] = await Promise.all([sparePort(), sparePort(), sparePort()]);
   const projectId = 'demo-reflect-' + randomUUID().slice(0,8);
@@ -42,11 +42,17 @@ export async function startAuthFixture(runtimeHost = '127.0.0.1') {
   }}));
   const log = await open(logPath,'wx+',0o600);
   const processHandle = spawn(process.execPath,[
+    ...nodeArgs,
     require.resolve('firebase-tools/lib/bin/firebase.js'),'emulators:start','--only','auth','--project',projectId,'--config',config,
   ],{cwd:directory,env:{...process.env,CI:'true',FIREBASE_CLI_DISABLE_UPDATE_CHECK:'true'},stdio:['ignore',log.fd,log.fd]});
   const previous = process.env.FIREBASE_AUTH_EMULATOR_HOST;
   const dispose = async () => {
-    if (processHandle.exitCode === null) { processHandle.kill('SIGINT'); await once(processHandle,'exit'); }
+    if (processHandle.exitCode === null && processHandle.signalCode === null) {
+      const exited = once(processHandle, 'exit');
+      processHandle.kill('SIGINT');
+      const fallback = setTimeout(() => processHandle.kill('SIGKILL'), 10_000);
+      try { await exited; } finally { clearTimeout(fallback); }
+    }
     await log.close();
     await rm(directory,{recursive:true,force:true});
     if (previous === undefined) delete process.env.FIREBASE_AUTH_EMULATOR_HOST;

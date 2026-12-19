@@ -2,7 +2,7 @@
 
 A performance review app for HR, managers and employees, inspired by Lattice and built with [Neander](https://neander.ai).
 
-![Reflect development goal and its linked action](.neander/thumbnail.png)
+![Reflect workspace overview](.neander/screenshots/cover.png)
 
 Plan review cycles, collect self/manager/upward/peer feedback, calibrate summaries, release results and track development actions. Reflect includes role-scoped access, private drafts, versioned result packets, acknowledgments, CSV imports, privacy-aware reports, CSV/PDF exports and an email outbox.
 
@@ -72,6 +72,14 @@ The application suite exercises real disposable disk-backed PGlite/PostgreSQL-co
 See [verification scope](docs/status.md) for provider and hosted-environment limits.
 
 ## Screenshots
+
+In a clean checkout with the locked dependencies, Playwright Chromium and local
+PostgreSQL tools installed, run `pnpm gallery`. It builds Reflect, starts its own
+loopback app and disposable PostgreSQL cluster and uses the Firebase Auth emulator
+with fictional accounts. It writes the cover and the five ordered screenshots to
+`.neander/screenshots/`. Set `REFLECT_POSTGRES_BIN` if `initdb` and `pg_ctl` are
+outside the standard PostgreSQL installation directories. Review the generated
+PNGs on the application PR.
 
 ![Reflect people](.neander/screenshots/people.png)
 ![Reflect reviews](.neander/screenshots/reviews.png)
