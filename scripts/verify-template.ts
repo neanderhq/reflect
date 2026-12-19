@@ -27,6 +27,7 @@ async function main() {
   const name = `reflect-check-${randomUUID().slice(0, 12)}`;
   const directory = await mkdtemp(join(tmpdir(), 'reflect-check-'));
   const bundle = join(directory, 'neander_environment');
+  const publisherAdapter = join(directory, 'publisher.cjs');
   const runtimeDatabase = new URL(databaseUrl);
   assert.ok(['127.0.0.1','localhost','[::1]'].includes(runtimeDatabase.hostname), 'Verification may only create a database on its local disposable PostgreSQL service');
   if (process.platform === 'darwin' && ['127.0.0.1', 'localhost'].includes(runtimeDatabase.hostname)) runtimeDatabase.hostname = 'host.docker.internal';
@@ -57,10 +58,10 @@ async function main() {
     await exec('docker',['rm','--force',name],{timeout:30000});
     started=false;
   }
-  async function launch(bindings: Record<string,string>) {
+  async function launch(bindings: Record<string,string>, mounts: string[] = []) {
     await writeFile(bundle,Object.entries({...environment, ...bindings}).map(([key,value])=>key+'='+value).join('\n')+'\n',{mode:0o644});
     const networking = process.platform === 'linux' ? ['--network', 'host', '--env', `PORT=${origin.port || 80}`] : ['--publish', `127.0.0.1:${origin.port || 80}:8080`];
-    await exec('docker',['run','--detach','--name',name,'--mount',`type=bind,src=${bundle},dst=/run/secrets/neander_environment,readonly`,...networking,image!],{timeout:60000});
+    await exec('docker',['run','--detach','--name',name,'--mount',`type=bind,src=${bundle},dst=/run/secrets/neander_environment,readonly`,...mounts,...networking,image!],{timeout:60000});
     started=true;
   }
   try {
@@ -133,7 +134,15 @@ async function main() {
     await exec(process.execPath,['.neander/migrate.mjs'],{env:{...process.env,DATABASE_URL:emptyDatabase.href},timeout:60000});
     runtimeDatabase.pathname='/'+emptyName;
     aws=await startAwsFixture(runtimeHost);
-    await launch({...auth.environment,...aws.environment,DATABASE_URL:runtimeDatabase.href});
+    // Exercise the real standalone server's mounted-adapter lookup with a local fixture.
+    const runtimeOrigin = 'https://runtime.example.test';
+    await writeFile(publisherAdapter, `exports.requestFirstPublisher = () => fetch(${JSON.stringify(auth.environment.NEANDER_AUTH_FIRST_PUBLISHER_URL)}, { method: 'POST', redirect: 'error' });\n`, {mode:0o644});
+    await launch({
+      ...auth.environment, ...aws.environment, DATABASE_URL:runtimeDatabase.href,
+      NEANDER_AUTH_FIRST_PUBLISHER_URL: runtimeOrigin + '/cloud/auth/first-publisher',
+      NEANDER_AUTH_CREDENTIAL_MODE: 'app-pass',
+      NEANDER_PUBLISHED_RUNTIME_URL: runtimeOrigin,
+    }, ['--mount', `type=bind,src=${publisherAdapter},dst=/run/secrets/publisher.cjs,readonly`]);
     await ready();
     await verifyCompanyLaunch(browser,origin.origin,password,auth,aws,async()=>{
       await exec('docker',['restart',name],{timeout:60000});

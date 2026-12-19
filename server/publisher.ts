@@ -1,8 +1,8 @@
-import { GoogleAuth } from "google-auth-library";
+import { createRequire } from "node:module";
 import { nativeProvider } from "./native-auth";
 import { AppError } from "./model";
 
-const google = new GoogleAuth();
+const requireRuntime = createRequire("/run/secrets/package.json");
 
 type Fixture = { claim(email: string, password: string, code: string): Promise<string> };
 let fixture: Fixture | undefined;
@@ -15,25 +15,48 @@ function unavailable() {
   return new AppError("MANAGED_SIGN_IN_UNAVAILABLE", 503);
 }
 
-async function firstPublisherEmail() {
+export async function firstPublisherEmail() {
   const address = process.env.NEANDER_AUTH_FIRST_PUBLISHER_URL;
-  if (!address) throw new AppError("PUBLISH_FIRST", 503);
+  if (address === undefined) {
+    const helper = process.env.NEANDER_PREVIEW_ACCOUNT_LINK_HELPER;
+    if (!helper) throw new AppError("PUBLISH_FIRST", 503);
+    let owner: unknown;
+    try {
+      const { requestPreviewOwner } = requireRuntime(helper) as {
+        requestPreviewOwner: () => Promise<string | null>;
+      };
+      owner = await requestPreviewOwner();
+    } catch { throw unavailable(); }
+    if (owner === null) throw new AppError("PUBLISHER_VERIFICATION_REQUIRED", 409);
+    if (typeof owner !== "string" || !owner.trim()) throw unavailable();
+    return owner;
+  }
+
+  const mode = process.env.NEANDER_AUTH_CREDENTIAL_MODE;
   const url = URL.parse(address);
-  const { emulator, projectId } = nativeProvider();
-  const local = url?.protocol === "http:" && ["127.0.0.1", "host.docker.internal"].includes(url.hostname)
-    && projectId.startsWith("demo-reflect-") && /^(127\.0\.0\.1|host\.docker\.internal):\d+$/.test(emulator ?? "");
-  if (!url || (!local && url.protocol !== "https:") || url.pathname !== "/cloud/auth/first-publisher" ||
-      url.username || url.password || url.search || url.hash) throw unavailable();
+  if (!url || url.pathname !== "/cloud/auth/first-publisher" ||
+      url.href !== url.origin + url.pathname) throw unavailable();
+  const local = mode === undefined && url.protocol === "http:"
+    && ["127.0.0.1", "host.docker.internal"].includes(url.hostname)
+    && process.env.NEANDER_AUTH_PROJECT_ID?.startsWith("demo-reflect-")
+    && /^(127\.0\.0\.1|host\.docker\.internal):\d+$/.test(process.env.FIREBASE_AUTH_EMULATOR_HOST ?? "");
   let response: Response;
   try {
-    const token = local ? undefined : await (await google.getIdTokenClient(url.href)).idTokenProvider.fetchIdToken(url.href);
-    response = await fetch(url, { method: "POST", headers: token ? { authorization: `Bearer ${token}` } : undefined,
-      redirect: "error", cache: "no-store", signal: AbortSignal.timeout(8000) });
+    if (local) {
+      response = await fetch(url, { method: "POST", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(8000) });
+    } else {
+      const runtime = URL.parse(process.env.NEANDER_PUBLISHED_RUNTIME_URL ?? "");
+      if (mode !== "app-pass" || url.protocol !== "https:" || runtime?.href !== `${url.origin}/`) throw unavailable();
+      const { requestFirstPublisher } = requireRuntime("./publisher.cjs") as {
+        requestFirstPublisher: () => Promise<Response>;
+      };
+      response = await requestFirstPublisher();
+    }
   } catch { throw unavailable(); }
-  if (response.status === 409) throw new AppError("PUBLISHER_VERIFICATION_REQUIRED", 409);
-  if (!response.ok) throw unavailable();
+  if (response?.status === 409) throw new AppError("PUBLISHER_VERIFICATION_REQUIRED", 409);
+  if (!response?.ok) throw unavailable();
   const body = await response.json().catch(() => null);
-  if (typeof body?.email !== "string") throw unavailable();
+  if (typeof body?.email !== "string" || !body.email.trim()) throw unavailable();
   return body.email as string;
 }
 
