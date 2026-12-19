@@ -24,9 +24,12 @@ class DeploymentExamplesTests(unittest.TestCase):
         for name in ('AUTH_TOKEN_KEY', 'SCHEDULER_SECRET'):
             self.assertEqual(requirements[name]['generator'], 'opaque-random')
             self.assertTrue(requirements[name]['required'])
-        self.assertEqual(requirements['NEANDER_AUTH_FIRST_PUBLISHER_URL']['source'], 'provisioned')
-        self.assertEqual(requirements['NEANDER_AUTH_FIRST_PUBLISHER_URL']['provider'], 'IdentityPlatform')
-        self.assertFalse(requirements['NEANDER_AUTH_FIRST_PUBLISHER_URL']['required'])
+        for name in ('NEANDER_AUTH_FIRST_PUBLISHER_URL', 'NEANDER_AUTH_CREDENTIAL_MODE'):
+            with self.subTest(requirement=name):
+                self.assertEqual(requirements[name]['service'], 'web')
+                self.assertEqual(requirements[name]['source'], 'provisioned')
+                self.assertEqual(requirements[name]['provider'], 'IdentityPlatform')
+                self.assertIs(requirements[name]['required'], False)
         self.assertEqual(metadata['managed_services'], {'web': ['auth', 'email', 'scheduling']})
 
     def test_database_and_auth_recipes_declare_complete_requirements(self):

@@ -4,7 +4,6 @@ import { nativeProvider } from "./native-auth";
 import { AppError } from "./model";
 
 const requireRuntime = createRequire("/run/secrets/package.json");
-const publisherPath = "/cloud/auth/first-publisher";
 
 type Fixture = { claim(email: string, password: string, code: string): Promise<string> };
 let fixture: Fixture | undefined;
@@ -17,35 +16,46 @@ function unavailable() {
   return new AppError("MANAGED_SIGN_IN_UNAVAILABLE", 503);
 }
 
-async function firstPublisherEmail() {
+export async function firstPublisherEmail() {
   const address = process.env.NEANDER_AUTH_FIRST_PUBLISHER_URL;
   const mode = process.env.NEANDER_AUTH_CREDENTIAL_MODE;
-  if (!address && !mode) {
+  if (address === undefined && mode === undefined) {
     const helper = process.env.NEANDER_PREVIEW_ACCOUNT_LINK_HELPER;
     if (!helper || !isAbsolute(helper)) throw new AppError("PUBLISH_FIRST", 503);
     let owner: unknown;
-    try { owner = await requireRuntime(helper).requestPreviewOwner(); } catch { throw unavailable(); }
+    try {
+      const { requestPreviewOwner } = requireRuntime(helper) as {
+        requestPreviewOwner: () => Promise<string | null>;
+      };
+      owner = await requestPreviewOwner();
+    } catch { throw unavailable(); }
     if (owner === null) throw new AppError("PUBLISHER_VERIFICATION_REQUIRED", 409);
     if (typeof owner !== "string" || !owner.trim()) throw unavailable();
     return owner;
   }
+
   const url = URL.parse(address ?? "");
-  const local = mode === undefined && url?.protocol === "http:" && ["127.0.0.1", "host.docker.internal"].includes(url.hostname)
-    && Boolean(nativeProvider().projectId.startsWith("demo-reflect-") && /^(127\.0\.0\.1|host\.docker\.internal):\d+$/.test(nativeProvider().emulator ?? ""));
-  if (!url || url.pathname !== publisherPath || url.username || url.password || url.search || url.hash) throw unavailable();
-  if (!local) {
-    const runtime = URL.parse(process.env.NEANDER_PUBLISHED_RUNTIME_URL ?? "");
-    if (mode !== "app-pass" || runtime?.protocol !== "https:" || runtime.href !== `${runtime.origin}/` ||
-        url.href !== new URL(publisherPath, runtime).href) throw unavailable();
-  }
+  if (!url || url.pathname !== "/cloud/auth/first-publisher" ||
+      url.href !== url.origin + url.pathname) throw unavailable();
+  const local = mode === undefined && url.protocol === "http:"
+    && ["127.0.0.1", "host.docker.internal"].includes(url.hostname)
+    && process.env.NEANDER_AUTH_PROJECT_ID?.startsWith("demo-reflect-")
+    && /^(127\.0\.0\.1|host\.docker\.internal):\d+$/.test(process.env.FIREBASE_AUTH_EMULATOR_HOST ?? "");
   let response: Response;
   try {
-    response = local
-      ? await fetch(url, { method: "POST", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(8000) })
-      : await requireRuntime("./publisher.cjs").requestFirstPublisher();
+    if (local) {
+      response = await fetch(url, { method: "POST", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(8000) });
+    } else {
+      const runtime = URL.parse(process.env.NEANDER_PUBLISHED_RUNTIME_URL ?? "");
+      if (mode !== "app-pass" || url.protocol !== "https:" || runtime?.href !== `${url.origin}/`) throw unavailable();
+      const { requestFirstPublisher } = requireRuntime("./publisher.cjs") as {
+        requestFirstPublisher: () => Promise<Response>;
+      };
+      response = await requestFirstPublisher();
+    }
   } catch { throw unavailable(); }
-  if (response.status === 409) throw new AppError("PUBLISHER_VERIFICATION_REQUIRED", 409);
-  if (!response.ok) throw unavailable();
+  if (response?.status === 409) throw new AppError("PUBLISHER_VERIFICATION_REQUIRED", 409);
+  if (!response?.ok) throw unavailable();
   const body = await response.json().catch(() => null);
   if (typeof body?.email !== "string" || !body.email.trim()) throw unavailable();
   return body.email as string;
