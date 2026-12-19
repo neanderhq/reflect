@@ -47,7 +47,12 @@ export async function startAuthFixture(runtimeHost = '127.0.0.1', nodeArgs: stri
   ],{cwd:directory,env:{...process.env,CI:'true',FIREBASE_CLI_DISABLE_UPDATE_CHECK:'true'},stdio:['ignore',log.fd,log.fd]});
   const previous = process.env.FIREBASE_AUTH_EMULATOR_HOST;
   const dispose = async () => {
-    if (processHandle.exitCode === null) { processHandle.kill('SIGINT'); await once(processHandle,'exit'); }
+    if (processHandle.exitCode === null && processHandle.signalCode === null) {
+      const exited = once(processHandle, 'exit');
+      processHandle.kill('SIGINT');
+      const fallback = setTimeout(() => processHandle.kill('SIGKILL'), 10_000);
+      try { await exited; } finally { clearTimeout(fallback); }
+    }
     await log.close();
     await rm(directory,{recursive:true,force:true});
     if (previous === undefined) delete process.env.FIREBASE_AUTH_EMULATOR_HOST;
