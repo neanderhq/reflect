@@ -32,13 +32,13 @@ function date(v:unknown) {
  return new Date(d).toISOString();
 }
 function rating(v:unknown) {requireThat(Number.isInteger(v)&&Number(v)>=1&&Number(v)<=5,'INVALID_RATING');return Number(v);}
-export function generate(s:State,p:Person,c:Cycle) {
+export function generate(s:State,p:Person,c:Cycle,assignmentIdFor:()=>string=uid) {
  const add=(type:ReviewType,authorId:string,subjectId:string)=>{
    const key=`${c.id}:${type}:${authorId}:${subjectId}`; if(s.assignments.some(a=>a.cycleId===c.id&&a.type===type&&a.authorId===authorId&&a.subjectId===subjectId))return;
    const subject=c.roster.find(r=>r.id===subjectId)!;
    const template=c.templates.find(t=>t.type===type&&t.role===subject.role)||c.templates.find(t=>t.type===type&&t.role==='all');
    requireThat(template,'TEMPLATE_MISSING');
-   const assignmentId=uid();
+   const assignmentId=assignmentIdFor();
    s.assignments.push({id:assignmentId,cycleId:c.id,type,authorId,subjectId,questions:structuredClone(template.questions),answers:{},status:'draft',revision:0});
    enqueue(s,authorId,'assignment',`assignment:${key}`,`/?view=reviews&review=${encodeURIComponent(assignmentId)}`,{cycleId:c.id,assignmentId,due:c.reviewDue});
    audit(s,p,'assignment.created',key);

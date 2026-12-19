@@ -23,7 +23,7 @@ async function listen(server: ReturnType<typeof createServer>) {
   return address.port;
 }
 
-async function sparePort() {
+export async function sparePort() {
   const server = createServer();
   const port = await listen(server);
   await new Promise<void>(resolve => server.close(() => resolve()));

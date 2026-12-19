@@ -26,7 +26,7 @@ included:
   - PostgreSQL migrations
   - Fictional team, active review cycle and released results
   - Company setup and addressed reviewer invitations
-thumbnail: .neander/thumbnail.png
+thumbnail: .neander/screenshots/cover.png
 screenshots:
   - .neander/screenshots/development-goal-from-results.png
   - .neander/screenshots/cycle-closeout.png
