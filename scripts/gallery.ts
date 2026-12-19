@@ -20,6 +20,7 @@ const advice = 'How can I make project updates clearer?';
 const password = 'Reflect-gallery-fixture-2026!';
 const output = resolve('.neander/screenshots');
 const childEnv = {
+  NODE_ENV: 'production' as const,
   PATH: process.env.PATH,
   HOME: process.env.HOME,
   TMPDIR: process.env.TMPDIR,
@@ -89,9 +90,19 @@ async function capture(browser: Browser, origin: string, signal: AbortSignal) {
   const images = new Map<string, Buffer>();
   const shot = async (page: Page, name: string) => {
     signal.throwIfAborted();
-    await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible();
+    // An open modal makes the background navigation inert.
+    if (name === 'development-goal-from-results' || name === 'cycle-closeout') {
+      await expect(page.getByRole('dialog')).toBeVisible();
+    } else {
+      await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible();
+    }
     await expect(page.locator('input[type=password]')).toHaveCount(0);
-    await expect(page.getByRole('alert')).toHaveCount(0);
+    // Next.js announces navigation in a shadow-root alert. Keep checking all application alerts.
+    const appAlerts = page.getByRole('alert');
+    await expect.poll(() => appAlerts.evaluateAll(nodes => nodes.filter(node => {
+      const root = node.getRootNode();
+      return !(root instanceof ShadowRoot && root.host.localName === 'next-route-announcer');
+    }).map(node => node.textContent))).toEqual([]);
     const visible = await page.locator('body').innerText();
     assert.doesNotMatch(visible, /Opening your workspace|Retry connection|Could not load/);
     assert.ok(!visible.includes(password), 'A fixture credential is visible');
@@ -128,7 +139,7 @@ async function capture(browser: Browser, origin: string, signal: AbortSignal) {
   await goal.getByLabel('Action due date').fill('2027-01-10');
   const goalTitle = goal.getByLabel('Goal title');
   await goalTitle.fill('Lead clearer project check-ins');
-  await goalTitle.focus();
+  await goalTitle.blur();
   await expect(goal.getByLabel('Action owner')).toHaveValue('alex');
   await expect(goal.getByRole('button', { name: 'Save goal' })).toBeEnabled();
   await shot(employee, 'development-goal-from-results');
