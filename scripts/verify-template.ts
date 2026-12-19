@@ -6,6 +6,7 @@ import { mkdtemp, writeFile, rm, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Pool } from 'pg';
 import { chromium, expect, type APIResponse } from '@playwright/test';
@@ -27,7 +28,7 @@ async function main() {
   const name = `reflect-check-${randomUUID().slice(0, 12)}`;
   const directory = await mkdtemp(join(tmpdir(), 'reflect-check-'));
   const bundle = join(directory, 'neander_environment');
-  const publisherAdapter = join(directory, 'publisher.cjs');
+  const publisherAdapter = fileURLToPath(new URL('../tests/fixtures/publisher.cjs', import.meta.url));
   const runtimeDatabase = new URL(databaseUrl);
   assert.ok(['127.0.0.1','localhost','[::1]'].includes(runtimeDatabase.hostname), 'Verification may only create a database on its local disposable PostgreSQL service');
   if (process.platform === 'darwin' && ['127.0.0.1', 'localhost'].includes(runtimeDatabase.hostname)) runtimeDatabase.hostname = 'host.docker.internal';
@@ -136,7 +137,6 @@ async function main() {
     aws=await startAwsFixture(runtimeHost);
     // Exercise the real standalone server's mounted-adapter lookup with a local fixture.
     const runtimeOrigin = 'https://runtime.example.test';
-    await writeFile(publisherAdapter, `exports.requestFirstPublisher = () => fetch(${JSON.stringify(auth.environment.NEANDER_AUTH_FIRST_PUBLISHER_URL)}, { method: 'POST', redirect: 'error' });\n`, {mode:0o644});
     await launch({
       ...auth.environment, ...aws.environment, DATABASE_URL:runtimeDatabase.href,
       NEANDER_AUTH_FIRST_PUBLISHER_URL: runtimeOrigin + '/cloud/auth/first-publisher',

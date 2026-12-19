@@ -3,6 +3,7 @@ import Module from "node:module";
 import { test, type TestContext } from "node:test";
 import { nativeProvider } from "../server/native-auth";
 import { enrollPublisher, firstPublisherEmail } from "../server/publisher";
+import { requestFirstPublisher as requestFixturePublisher } from "./fixtures/publisher.cjs";
 
 const runtimeOrigin = "https://runtime.example.test";
 const publisherUrl = runtimeOrigin + "/cloud/auth/first-publisher";
@@ -46,6 +47,13 @@ test("published first-publisher lookup uses the HTTPS runtime adapter", async t 
   assert.equal(await firstPublisherEmail(), owner);
   assert.equal(requestFirstPublisher.mock.callCount(), 1);
   assert.equal(requestPreviewOwner.mock.callCount(), 0);
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test("the production smoke-test adapter returns its fictional publisher without a request", async t => {
+  const { requestFirstPublisher, fetch } = fixture(t);
+  requestFirstPublisher.mock.mockImplementation(requestFixturePublisher);
+  assert.equal(await firstPublisherEmail(), "hannah@pine.test");
   assert.equal(fetch.mock.callCount(), 0);
 });
 
