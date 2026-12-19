@@ -1,4 +1,5 @@
 import { createRequire } from "node:module";
+import { isAbsolute } from "node:path";
 import { nativeProvider } from "./native-auth";
 import { AppError } from "./model";
 
@@ -17,9 +18,10 @@ function unavailable() {
 
 export async function firstPublisherEmail() {
   const address = process.env.NEANDER_AUTH_FIRST_PUBLISHER_URL;
-  if (address === undefined) {
+  const mode = process.env.NEANDER_AUTH_CREDENTIAL_MODE;
+  if (address === undefined && mode === undefined) {
     const helper = process.env.NEANDER_PREVIEW_ACCOUNT_LINK_HELPER;
-    if (!helper) throw new AppError("PUBLISH_FIRST", 503);
+    if (!helper || !isAbsolute(helper)) throw new AppError("PUBLISH_FIRST", 503);
     let owner: unknown;
     try {
       const { requestPreviewOwner } = requireRuntime(helper) as {
@@ -32,8 +34,7 @@ export async function firstPublisherEmail() {
     return owner;
   }
 
-  const mode = process.env.NEANDER_AUTH_CREDENTIAL_MODE;
-  const url = URL.parse(address);
+  const url = URL.parse(address ?? "");
   if (!url || url.pathname !== "/cloud/auth/first-publisher" ||
       url.href !== url.origin + url.pathname) throw unavailable();
   const local = mode === undefined && url.protocol === "http:"

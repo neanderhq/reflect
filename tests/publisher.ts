@@ -98,6 +98,12 @@ test("unavailable and invalid adapter results fail closed", async t => {
 test("Preview lookup requires a confirmed owner", async t => {
   const { requestFirstPublisher, requestPreviewOwner, fetch } = fixture(t);
   delete process.env.NEANDER_AUTH_FIRST_PUBLISHER_URL;
+  await assert.rejects(firstPublisherEmail, unavailable);
+  assert.equal(requestPreviewOwner.mock.callCount(), 0);
+  delete process.env.NEANDER_AUTH_CREDENTIAL_MODE;
+  process.env.NEANDER_PREVIEW_ACCOUNT_LINK_HELPER = "relative.cjs";
+  await assert.rejects(firstPublisherEmail, { code: "PUBLISH_FIRST", status: 503 });
+  process.env.NEANDER_PREVIEW_ACCOUNT_LINK_HELPER = "/fixture/account-link.cjs";
   assert.equal(await firstPublisherEmail(), owner);
   requestPreviewOwner.mock.mockImplementation(async () => null);
   await assert.rejects(enrollPublisher(owner, "fictional-password", "fictional-code"), verificationRequired);
