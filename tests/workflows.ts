@@ -1,5 +1,6 @@
+import 'next/dist/server/node-environment-baseline';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
@@ -179,13 +180,14 @@ async function main(){
  await db.update(schema.throttles).set({count:99}).where(eq(schema.throttles.key,admissionKey));
  await fail(()=>redeem({token:drewToken,kind:'invite',password}),'TOKEN_INVALID_OR_EXPIRED');
  assert.equal((await getWorkspace(req('/api/workspace',cookies.manager))).status,200);assert.equal((await getWorkspace(req('/api/workspace',cookies.alex))).status,200);
- const outboxBeforeRecovery=await db.select().from(schema.notices).where(eq(schema.notices.companyId,company));
+ const companyOutbox=()=>db.select().from(schema.notices).where(eq(schema.notices.companyId,company)).orderBy(schema.notices.id);
+ const outboxBeforeRecovery=await companyOutbox();
  const queries: string[]=[];
  recoveryQueries=queries;
  try {
    // These direct handlers do not have a Next server. Stub only registration of
    // the post-response scheduling task, which the production smoke test covers.
-   const work={afterContext:{after(){}}} as WorkStore;
+   const work={afterContext:{after(){}}} as unknown as WorkStore;
    const request={type:'request'} as RequestStore;
    const response=await workAsyncStorage.run(work,()=>workUnitAsyncStorage.run(request,()=>
      authRoute(req('/api/auth/recover',undefined,{company,email:'absent@workflow.test'}),{params:Promise.resolve({action:'recover'})}),
@@ -198,7 +200,7 @@ async function main(){
  const recoverySql=queries.join('\n');
  assert.match(recoverySql,/from "people"/i);
  assert.doesNotMatch(recoverySql,/for update|"(?:assignments|advice_requests|auth_tokens|notification_outbox)"/i);
- assert.deepEqual(await db.select().from(schema.notices).where(eq(schema.notices.companyId,company)),outboxBeforeRecovery);
+ assert.deepEqual(await companyOutbox(),outboxBeforeRecovery);
  const expiredSession=await newSession(db as unknown as Database,{companyId:company,personId:hr.personId},0);await db.update(schema.sessions).set({expires:new Date(0)}).where(eq(schema.sessions.hash,digest(expiredSession)));assert.equal((await getWorkspace(req('/api/workspace',expiredSession))).status,401);
  await fail(()=>invite(hr,{personId:person('drew').id}),'ALREADY_ACTIVATED');
  const m=nativeAccounts.get(person('manager').email)!;
@@ -488,6 +490,8 @@ async function main(){
    return releaseVerification.promise;
  };
  const signIn=()=>authRoute(req('/api/auth/login',undefined,{company,email:casey.email,password:resetPassword}),{params:Promise.resolve({action:'login'})});
+ const caseySessionCount=()=>db.$count(schema.sessions,and(eq(schema.sessions.companyId,company),eq(schema.sessions.personId,casey.id)));
+ const sessionsBeforeSignIn=await caseySessionCount();
  const pendingSignIn=signIn();
  const duringVerification=async()=>{
    await Promise.race([verificationStarted.promise,pendingSignIn.then(response=>{
@@ -520,6 +524,7 @@ async function main(){
  assert.equal(rejectedSignIn.status,401);
  assert.deepEqual(await rejectedSignIn.json(),{error:'INVALID_CREDENTIALS'});
  assert.equal(rejectedSignIn.cookies.has('lattice_session'),false);
+ assert.equal(await caseySessionCount(),sessionsBeforeSignIn);
  assert.equal((await signIn()).status,200,'A fresh sign-in uses the current authorization version');
  console.log('PASS: sign-in verification leaves the workspace free to write, a manager transfer invalidates the pending sign-in, and unknown recovery skips workspace reads and mail');
 

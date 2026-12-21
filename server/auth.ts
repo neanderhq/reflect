@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { and, eq, ne, sql, gt, inArray } from 'drizzle-orm';
-import { getDb, transaction, withCompanyLock, persistState, uniqueEmail, waitForDbReady, Database } from './db';
+import { getDb, transaction, withCompanyLock, persistState, uniqueEmail, personById, waitForDbReady, Database } from './db';
 import { Actor, AppError, email, id, text, requireThat, emptyState } from './model';
 import { companies, DEMO_COMPANY, notices, people, sessions, tokens } from './schema';
 import { audit, enqueue, newNotice } from './service';
@@ -28,8 +28,8 @@ export async function login(input:Record<string,unknown>) {
  }
 
  return withCompanyLock(companyId,async db=>{
-   const person=await uniqueEmail(db,companyId,address);
-   requireThat(person?.active&&person.id===candidate.id&&person.role===candidate.role&&
+   const person=await personById(db,companyId,candidate.id);
+   requireThat(person?.active&&person.id===candidate.id&&person.email===address&&person.role===candidate.role&&
      person.authVersion===candidate.authVersion&&person.managedUid===candidate.managedUid&&
      person.passwordHash===candidate.passwordHash,'INVALID_CREDENTIALS',401);
    if (!person.managedUid) {
@@ -88,8 +88,8 @@ export async function recover(input:Record<string,unknown>) {
  if(!candidate?.active)return {ok:true};
  try {
    return await withCompanyLock(companyId,async db=>{
-     const person=await uniqueEmail(db,companyId,address);
-     if(!person?.active||person.id!==candidate.id)return {ok:true};
+     const person=await personById(db,companyId,candidate.id);
+     if(!person?.active||person.id!==candidate.id||person.email!==address)return {ok:true};
      const issued=await issueToken(db,companyId,person,'reset');
      const notice=newNotice(person.id,'reset',issued.hash,'/login');
      await db.insert(notices).values({companyId,id:notice.id,data:notice});

@@ -76,3 +76,8 @@ export async function uniqueEmail(db: Database, companyId:string, address:string
     .where(and(eq(schema.people.companyId,companyId),sql`${schema.people.data}->>'email' = ${address}`)).limit(1);
   return row?.person;
 }
+export async function personById(db: Database, companyId:string, personId:string) {
+  const [row] = await db.select({person:schema.people.data}).from(schema.people)
+    .where(and(eq(schema.people.companyId,companyId),eq(schema.people.id,personId)));
+  return row?.person;
+}
