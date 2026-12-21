@@ -76,7 +76,7 @@ async function main() {
     const page = await context.newPage();
     page.setDefaultTimeout(15000);
     await page.goto(`${origin.origin}/login`);
-    await expect(page).toHaveTitle(/Reflect/);
+    await expect(page).toHaveTitle(/Performance Reviews/);
     await page.getByLabel('Workspace ID').fill(DEMO_COMPANY);
     await page.getByLabel('Email', { exact: true }).fill('hr@reflect.test');
     await page.getByLabel('Password', { exact: true }).fill(password);
