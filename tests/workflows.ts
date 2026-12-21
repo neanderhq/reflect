@@ -38,8 +38,12 @@ export async function pdfText(bytes:Uint8Array) {
  }}return text;
 }
 async function main(){
- let pauseAuthentication: ((email:string)=>Promise<void> | undefined) | undefined;
- const nativeAccounts=useIdentityFixture(email=>pauseAuthentication?.(email));
+ let pauseAuthentication: ((email:string,password:string)=>Promise<void> | undefined) | undefined;
+ let pauseCreation: ((email:string,password:string)=>Promise<void> | undefined) | undefined;
+ const nativeAccounts=useIdentityFixture({
+   beforeAuthenticate:(email,password)=>pauseAuthentication?.(email,password),
+   beforeCreate:(email,password)=>pauseCreation?.(email,password),
+ });
  // This suite owns embedded fixtures; do not inherit the release verifier's PostgreSQL connection.
  delete process.env.DATABASE_URL;
  const folder=await mkdtemp(join(tmpdir(),'reflect-workflows-'));
@@ -139,6 +143,63 @@ async function main(){
  assert.equal(repeatedReset.status,400);
  assert.equal((await repeatedReset.json()).error,'TOKEN_INVALID_OR_EXPIRED');
  console.log('PASS: invitation redemption revokes outstanding reset grants and fresh reset grants work once');
+
+ const legacyPerson={...foreignPerson,id:'legacy-reset-overlap',email:'legacy-reset@isolation.test'};
+ await db.insert(schema.people).values({companyId:other,id:legacyPerson.id,data:legacyPerson});
+ const legacyReset=await recover({company:other,email:legacyPerson.email});
+ assert.ok(legacyReset.syntheticLink);
+ const legacyResetToken=new URL(legacyReset.syntheticLink,'http://local').searchParams.get('token')!;
+ const legacyCreateStarted=Promise.withResolvers<void>();
+ const allowLegacyCreate=Promise.withResolvers<void>();
+ const legacyIdentityCreated=Promise.withResolvers<void>();
+ pauseCreation=(email,secret)=>{
+   if(email!==legacyPerson.email)return;
+   if(secret===password){
+     legacyCreateStarted.resolve();
+     return allowLegacyCreate.promise;
+   }
+   assert.equal(secret,resetPassword);
+   assert.equal(nativeAccounts.has(email),false,'Reset attempts creation after finding no managed identity');
+   allowLegacyCreate.resolve();
+   return legacyIdentityCreated.promise;
+ };
+ pauseAuthentication=(email,secret)=>{
+   if(email===legacyPerson.email&&secret===password)legacyIdentityCreated.resolve();
+   return undefined;
+ };
+ const legacySignIn=(secret:string)=>authRoute(req('/api/auth/login',undefined,{company:other,email:legacyPerson.email,password:secret}),{params:Promise.resolve({action:'login'})});
+ const pendingLegacySignIn=legacySignIn(password);
+ let resetDuringSignIn: ReturnType<typeof redeemThroughRoute> | undefined;
+ let overlapTimer: ReturnType<typeof setTimeout> | undefined;
+ const overlapDeadline=new Promise<never>((_,reject)=>{
+   overlapTimer=setTimeout(()=>reject(new Error('Legacy sign-in and reset did not reach the expected identity operations')),8000);
+ });
+ try {
+   await Promise.race([legacyCreateStarted.promise,pendingLegacySignIn.then(response=>{
+     throw new Error(`Legacy sign-in finished before identity creation (${response.status})`);
+   }),overlapDeadline]);
+   resetDuringSignIn=redeemThroughRoute(legacyResetToken,'reset',resetPassword);
+   const resetResult=await Promise.race([resetDuringSignIn,overlapDeadline]);
+   assert.equal(resetResult.status,200,'A valid reset succeeds when the first legacy sign-in creates the identity');
+   assert.ok(resetResult.cookies.get('lattice_session'));
+ } finally {
+   clearTimeout(overlapTimer);
+   pauseAuthentication=undefined;
+   pauseCreation=undefined;
+   allowLegacyCreate.resolve();
+   legacyIdentityCreated.resolve();
+   await Promise.allSettled([pendingLegacySignIn,resetDuringSignIn]);
+ }
+ const supersededLogin=await pendingLegacySignIn;
+ assert.equal(supersededLogin.status,401);
+ assert.equal(supersededLogin.cookies.has('lattice_session'),false);
+ assert.equal((await legacySignIn(password)).status,401);
+ assert.equal((await legacySignIn(resetPassword)).status,200);
+ const consumedLegacyReset=await redeemThroughRoute(legacyResetToken,'reset',resetPassword);
+ assert.equal(consumedLegacyReset.status,400);
+ assert.equal((await consumedLegacyReset.json()).error,'TOKEN_INVALID_OR_EXPIRED');
+ console.log('PASS: a reset racing first legacy sign-in succeeds once and only the reset password can sign in');
+
  const expired=await invitePerson('drew');
  const expiredToken=new URL(expired.syntheticLink!,'http://local').searchParams.get('token')!;
  await db.update(schema.tokens).set({expires:new Date(0)}).where(eq(schema.tokens.hash,digest(expiredToken)));
