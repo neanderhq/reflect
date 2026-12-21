@@ -63,7 +63,7 @@ export async function verifyCompanyLaunch(
   const authHeaders={origin,'X-Lattice-Request':'1'};
   const authResponse=(page:Page,action:'invite'|'redeem')=>
     page.waitForResponse(r=>r.url()===`${origin}/api/auth/${action}`&&r.request().method()==='POST');
-  const resetSubject='Reset your Reflect password';
+  const resetSubject='Reset your Performance Reviews password';
   const resetMailCount=()=>aws.inbox.filter(mail=>
     mail.Destination.ToAddresses.includes(employeeEmail)&&mail.Content.Simple.Subject.Data===resetSubject,
   ).length;
@@ -165,12 +165,12 @@ export async function verifyCompanyLaunch(
       await hr.keyboard.press('Escape');
     }
     await aws.tick(origin);
-    const employeeInvite=aws.link(employeeEmail,'Your Reflect invitation');
-    const managerInvite=aws.link(managerEmail,'Your Reflect invitation');
+    const employeeInvite=aws.link(employeeEmail,'Your Performance Reviews invitation');
+    const managerInvite=aws.link(managerEmail,'Your Performance Reviews invitation');
     assert.notEqual(employeeInvite,managerInvite);
-    const accepted=aws.inbox.filter(mail=>mail.Content.Simple.Subject.Data==='Your Reflect invitation').length;
+    const accepted=aws.inbox.filter(mail=>mail.Content.Simple.Subject.Data==='Your Performance Reviews invitation').length;
     await aws.tick(origin);
-    assert.equal(aws.inbox.filter(mail=>mail.Content.Simple.Subject.Data==='Your Reflect invitation').length,accepted);
+    assert.equal(aws.inbox.filter(mail=>mail.Content.Simple.Subject.Data==='Your Performance Reviews invitation').length,accepted);
 
     await view(hr,'Cycles','Review cycles');
     for(const type of kinds){

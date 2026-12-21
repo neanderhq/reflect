@@ -1,14 +1,14 @@
-# Reflect
+# Performance Reviews
 
 A performance review app for HR, managers and employees, inspired by Lattice and built with [Neander](https://neander.ai).
 
-![Reflect workspace overview](.neander/screenshots/cover.png)
+![Performance Reviews workspace overview](.neander/screenshots/cover.png)
 
-Plan review cycles, collect self/manager/upward/peer feedback, calibrate summaries, release results and track development actions. Reflect includes role-scoped access, private drafts, versioned result packets, acknowledgments, CSV imports, privacy-aware reports, CSV/PDF exports and an email outbox.
+Plan review cycles, collect self/manager/upward/peer feedback, calibrate summaries, release results and track development actions. Performance Reviews includes role-scoped access, private drafts, versioned result packets, acknowledgments, CSV imports, privacy-aware reports, CSV/PDF exports and an email outbox.
 
 This repository is a reusable Neander template for a Next.js application. Using it in Neander copies a registered source revision into a normal project with fresh Git history. Normal Publish deploys the app with its database migrations and fictional sample data; subsequent prompting, code edits and republishing use the usual project workflow. Existing projects do not automatically receive later template changes.
 
-Reflect is not affiliated with Lattice. [Source provenance](docs/source-provenance.md) records the delivered source revision and attribution.
+Performance Reviews is not affiliated with Lattice. [Source provenance](docs/source-provenance.md) records the delivered source revision and attribution.
 
 ## Run locally
 
@@ -52,9 +52,9 @@ Local Compose is separate from the production recipe. Stop only this project's d
 | `AUTH_TOKEN_KEY`, `SCHEDULER_SECRET`, `DEMO_PASSWORD` | Generated independently per deployment |
 | Managed Auth, SES, Scheduler and declared function target | Provisioned by Neander through contract version 2 |
 
-Neander provisions the native bindings. Reflect uses its managed identity tenant, transactional SES sender and the declared outbox function. Missing delivery bindings remain visible in the outbox. No separate cloud credentials or scheduler setup are required from the project owner. See [operations and recovery](docs/handover.md).
+Neander provisions the native bindings. Performance Reviews uses its managed identity tenant, transactional SES sender and the declared outbox function. Missing delivery bindings remain visible in the outbox. No separate cloud credentials or scheduler setup are required from the project owner. See [operations and recovery](docs/handover.md).
 
-To start your workspace, publish in Neander, open Reflect and choose **Set up a new workspace**. Enter the email you used to publish, then open the sign-in link to create the first HR administrator.
+To start your workspace, publish in Neander, open Performance Reviews and choose **Set up a new workspace**. Enter the email you used to publish, then open the sign-in link to create the first HR administrator.
 
 ## Verify changes
 
@@ -81,8 +81,8 @@ with fictional accounts. It writes the cover and the five ordered screenshots to
 outside the standard PostgreSQL installation directories. Review the generated
 PNGs on the application PR.
 
-![Reflect people](.neander/screenshots/people.png)
-![Reflect reviews](.neander/screenshots/reviews.png)
+![Performance Reviews people](.neander/screenshots/people.png)
+![Performance Reviews reviews](.neander/screenshots/reviews.png)
 
 ## License
 
