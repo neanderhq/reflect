@@ -10,7 +10,8 @@ import { PDFDocument, PDFArray, PDFRawStream, decodePDFRawStream } from 'pdf-lib
 import { parse } from 'csv-parse/sync';
 import * as schema from '../server/schema';
 import { setTestDb, loadState, transaction, type Database } from '../server/db';
-import { AppError, type Actor, type Cycle, type Template, type Assignment, type Summary, type Packet, reviewTypes } from '../server/model';
+import { AppError, type Actor, type Cycle, type Template, type Assignment, type Summary, type Packet, type Person, reviewTypes } from '../server/model';
+import type { workspace } from '../server/policy';
 import { operation } from '../server/service';
 import { login, setup, invite, recover, redeem, logout } from '../server/auth';
 import { actorFromToken, digest, newSession } from '../server/session';
@@ -453,6 +454,66 @@ async function main(){
  const restored=new PGlite({dataDir:join(folder,'restored'),loadDataDir:backup});const restoredDb=drizzle(restored,{schema});assert.deepEqual(await loadState(restoredDb as unknown as Database,company),before);assert.equal((await loadState(restoredDb as unknown as Database,other)).people.length,1);
  setTestDb(restoredDb as unknown as Database);assert.equal((await snapshot(otherCookie)).packets.length,0);assert.equal((await getExport(req('/api/export',cookies.manager))).status,200);
  await restored.close();setTestDb(db as unknown as Database);console.log('PASS 10: disk restart and independent full database backup/export/restore preserve state, versions, audits, sessions and company isolation');
+
+ const upwardCycleId=crypto.randomUUID();
+ const fixturePerson=(id:string,role:Person['role'],managerId:string):Person=>({
+   id,name:id,email:`${id}@example.test`,role,managerId,team:'Product',title:'Fixture role',active:true,passwordHash:'',authVersion:0,
+ });
+ const upwardRatings=[2,3,4,1];
+ const upwardSubjects=upwardRatings.map((_,i)=>fixturePerson(`upward-subject-${i}`,'manager',manager.personId));
+ const privateSubject=upwardSubjects[3];
+ const privateRatingId=crypto.randomUUID();
+ await transaction(company,s=>{
+   const roster=[s.people.find(p=>p.id===manager.personId)!,...upwardSubjects];
+   s.people.push(...upwardSubjects);
+   for(const [i,subject] of upwardSubjects.entries()){
+     const reviewer=fixturePerson(`${subject.id}-reviewer`,'employee',subject.id);
+     const questions:Assignment['questions']=[{id:'rating',text:'Rating',kind:'rating',required:false},{id:'comment',text:'Comment',kind:'written',required:false}];
+     roster.push(reviewer);
+     s.people.push(reviewer);
+     s.assignments.push({id:subject===privateSubject?privateRatingId:crypto.randomUUID(),cycleId:upwardCycleId,subjectId:subject.id,
+       authorId:reviewer.id,type:'upward',status:'submitted',revision:1,questions,answers:{rating:upwardRatings[i]}});
+     if(subject!==privateSubject){
+       const writer=fixturePerson(`${subject.id}-writer`,'employee',subject.id);
+       roster.push(writer);
+       s.people.push(writer);
+       s.assignments.push({id:crypto.randomUUID(),cycleId:upwardCycleId,subjectId:subject.id,authorId:writer.id,
+         type:'upward',status:'submitted',revision:1,questions,answers:{comment:'Fictional written feedback'}});
+     }
+   }
+   s.cycles.push({...cycle,id:upwardCycleId,name:'Upward feedback fixture',minGroup:3,
+     policy:{...cycle.policy,upward:{include:true,disclose:false}},
+     roster:roster.map(({id,name,team,role,managerId})=>({id,name,team,role,managerId}))});
+ });
+ const upwardExport=`/api/export?cycle=${upwardCycleId}&team=Product&type=upward`;
+ const assertUpwardReport=async(cookie:string,average:number|null,count:number|null)=>{
+   const json=await getExport(req(upwardExport,cookie));
+   assert.equal(json.status,200);
+   const [row]=await json.json();
+   assert.deepEqual([row.average,row.ratingCount,row.assigned,row.submitted,row.suppressed],[average,count,7,7,average===null]);
+   const expectedAverage=String(average??'Suppressed'),expectedCount=String(count??'Suppressed');
+   const csv=await getExport(req(upwardExport+'&format=csv',cookie));
+   assert.equal(csv.status,200);
+   const [record]=parse(await csv.text(),{columns:true}) as Record<string,string>[];
+   assert.deepEqual([record['Average (1–5)'],record['Rating count']],[expectedAverage,expectedCount]);
+   const pdf=await getExport(req(upwardExport+'&format=pdf',cookie));
+   assert.equal(pdf.status,200);
+   assert.ok((await pdfText(new Uint8Array(await pdf.arrayBuffer()))).includes(`Average: ${expectedAverage} / 5 | Rating count: ${expectedCount}`));
+ };
+ for(const privateRating of [1,5]){
+   await transaction(company,s=>{s.assignments.find(item=>item.id===privateRatingId)!.answers.rating=privateRating;});
+   const view:ReturnType<typeof workspace>=await snapshot(cookies.manager);
+   const feedback=view.feedback.filter(row=>row.cycleId===upwardCycleId);
+   for(const subject of upwardSubjects){
+     assert.equal(feedback.find(row=>row.subjectId===subject.id)?.feedback.length,subject===privateSubject?0:2);
+   }
+   await assertUpwardReport(cookies.manager,3,3);
+   await assertUpwardReport(hrCookie,(9+privateRating)/4,4);
+ }
+ await transaction(company,s=>{s.cycles.find(item=>item.id===upwardCycleId)!.minGroup=4;});
+ await assertUpwardReport(cookies.manager,null,null);
+ await assertUpwardReport(hrCookie,3.5,4);
+ console.log('PASS: manager workspace and JSON, CSV and PDF reports enforce anonymous upward feedback privacy and preserve HR ratings');
  console.log('ALL TEN REQUIREMENT WORKFLOW GROUPS PASSED (direct handlers and real disk-backed PGlite; no browser or hosted claims)');
  }finally{Date.now=dateNow;globalThis.fetch=fetchBefore;await client.close();await rm(folder,{recursive:true,force:true});}
 }
