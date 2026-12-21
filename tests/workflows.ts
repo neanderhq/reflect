@@ -1,11 +1,15 @@
+import 'next/dist/server/node-environment-baseline';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
 import { and, eq, sql } from 'drizzle-orm';
 import { NextRequest } from 'next/server';
+import { workAsyncStorage, type WorkStore } from 'next/dist/server/app-render/work-async-storage.external';
+import { workUnitAsyncStorage, type RequestStore } from 'next/dist/server/app-render/work-unit-async-storage.external';
 import { PDFDocument, PDFArray, PDFRawStream, decodePDFRawStream } from 'pdf-lib';
 import { parse } from 'csv-parse/sync';
 import * as schema from '../server/schema';
@@ -14,7 +18,7 @@ import { AppError, type Actor, type Cycle, type Template, type Assignment, type 
 import type { workspace } from '../server/policy';
 import { operation } from '../server/service';
 import { login, setup, invite, recover, redeem, logout } from '../server/auth';
-import { actorFromToken, digest, newSession } from '../server/session';
+import { actorFromToken, digest, newSession, passwordHash } from '../server/session';
 import { configuredMail, disabledMail, runOutbox, DeliveryError, type Mail, type MailProvider } from '../server/notifications';
 import { renderEmail } from '../server/email-template';
 import { outboxProof } from '../server/scheduler';
@@ -35,11 +39,19 @@ export async function pdfText(bytes:Uint8Array) {
  }}return text;
 }
 async function main(){
- const nativeAccounts=useIdentityFixture();
+ let pauseAuthentication: ((email:string,password:string)=>Promise<void> | undefined) | undefined;
+ let pauseCreation: ((email:string,password:string)=>Promise<void> | undefined) | undefined;
+ const nativeAccounts=useIdentityFixture({
+   beforeAuthenticate:(email,password)=>pauseAuthentication?.(email,password),
+   beforeCreate:(email,password)=>pauseCreation?.(email,password),
+ });
  // This suite owns embedded fixtures; do not inherit the release verifier's PostgreSQL connection.
  delete process.env.DATABASE_URL;
- await mkdir('.test-data',{recursive:true});const folder=await mkdtemp(join(process.cwd(),'.test-data/workflows-'));
- let client=new PGlite(join(folder,'source'));let db=drizzle(client,{schema});setTestDb(db as unknown as Database);
+ const folder=await mkdtemp(join(tmpdir(),'reflect-workflows-'));
+ let recoveryQueries: string[] | undefined;
+ let client=new PGlite(join(folder,'source'));
+ let db=drizzle(client,{schema,logger:{logQuery(query){recoveryQueries?.push(query);}}});
+ setTestDb(db as unknown as Database);
  const fetchBefore=globalThis.fetch;globalThis.fetch=async()=>{throw new Error('External network forbidden in workflow tests');};
  const dateNow=Date.now;let clock=dateNow();Date.now=()=>clock;
  process.env.APP_ENV='synthetic';process.env.APP_ORIGIN='http://127.0.0.1:3000';process.env.AUTH_TOKEN_KEY='synthetic-token-key-for-tests-32-chars';process.env.SCHEDULER_SECRET='synthetic-scheduler-for-tests-32-chars';delete process.env.NEANDER_EMAIL_FROM;delete process.env.AWS_SES_CONFIGURATION_SET;
@@ -55,12 +67,16 @@ async function main(){
  const hrCookie=await setup({code:'fictional-publisher-link',company,companyName:'Workflow company',email:'hr@workflow.test',name:'HR Owner',password});
  const hr=await actorFromToken(hrCookie);
  await fail(()=>setup({code:'fictional-publisher-link',company:other,companyName:'Isolation company',email:'hr@isolation.test',name:'Isolation HR',password}),'WORKSPACE_EXISTS');
- const foreignPerson={id:'existing-isolated-hr',name:'Isolation HR',email:'hr@isolation.test',team:'People',title:'HR Administrator',managerId:null,role:'hr_admin' as const,active:true,passwordHash:'',managedUid:'existing-isolated-uid',authVersion:0};
- nativeAccounts.set(foreignPerson.email,{uid:foreignPerson.managedUid,email:foreignPerson.email,password});
+ const foreignPerson={id:'existing-isolated-hr',name:'Isolation HR',email:'hr@isolation.test',team:'People',title:'HR Administrator',managerId:null,role:'hr_admin' as const,active:true,passwordHash:await passwordHash(password),authVersion:0};
  await db.insert(schema.companies).values({id:other,name:'Isolation company'});
  await db.insert(schema.people).values({companyId:other,id:foreignPerson.id,data:foreignPerson});
  const otherCookie=await login({company:other,email:foreignPerson.email,password});
  const foreign=await actorFromToken(otherCookie);
+ const [migrated]=await db.select().from(schema.people).where(eq(schema.people.companyId,other));
+ assert.ok(migrated.data.managedUid);
+ assert.equal(migrated.data.managedUid,nativeAccounts.get(foreignPerson.email)?.uid);
+ assert.equal(migrated.data.passwordHash,'');
+ assert.equal(foreign.version,foreignPerson.authVersion+1);
  const csv='email,full_name,team,title,manager_email,role,active\nmanager@workflow.test,Morgan Manager,Product,Lead,,manager,true\nalex@workflow.test,Alex Author,Product,Specialist,manager@workflow.test,employee,true\nblair@workflow.test,Blair Peer,Product,Specialist,manager@workflow.test,employee,true\ncasey@workflow.test,Casey Peer,Product,Specialist,manager@workflow.test,employee,true\ndrew@workflow.test,Drew Peer,Product,Specialist,manager@workflow.test,employee,true';
  let preview=await command<any>(hr,'people.preview',{csv});assert.equal(preview.errors.length,0);
  await command(hr,'people.apply',{csv,directoryVersion:preview.directoryVersion});await fail(async()=>command(hr,'people.apply',{csv,directoryVersion:preview.directoryVersion}),'REVISION_CONFLICT');
@@ -128,6 +144,65 @@ async function main(){
  assert.equal(repeatedReset.status,400);
  assert.equal((await repeatedReset.json()).error,'TOKEN_INVALID_OR_EXPIRED');
  console.log('PASS: invitation redemption revokes outstanding reset grants and fresh reset grants work once');
+
+ const legacyCompany='legacy-reset-workspace';
+ const legacyPerson={...foreignPerson,id:'legacy-reset-overlap',email:'legacy-reset@isolation.test'};
+ await db.insert(schema.companies).values({id:legacyCompany,name:'Legacy reset workspace'});
+ await db.insert(schema.people).values({companyId:legacyCompany,id:legacyPerson.id,data:legacyPerson});
+ const legacyReset=await recover({company:legacyCompany,email:legacyPerson.email});
+ assert.ok(legacyReset.syntheticLink);
+ const legacyResetToken=new URL(legacyReset.syntheticLink,'http://local').searchParams.get('token')!;
+ const legacyCreateStarted=Promise.withResolvers<void>();
+ const allowLegacyCreate=Promise.withResolvers<void>();
+ const legacyIdentityCreated=Promise.withResolvers<void>();
+ pauseCreation=(email,secret)=>{
+   if(email!==legacyPerson.email)return;
+   if(secret===password){
+     legacyCreateStarted.resolve();
+     return allowLegacyCreate.promise;
+   }
+   assert.equal(secret,resetPassword);
+   assert.equal(nativeAccounts.has(email),false,'Reset attempts creation after finding no managed identity');
+   allowLegacyCreate.resolve();
+   return legacyIdentityCreated.promise;
+ };
+ pauseAuthentication=(email,secret)=>{
+   if(email===legacyPerson.email&&secret===password)legacyIdentityCreated.resolve();
+   return undefined;
+ };
+ const legacySignIn=(secret:string)=>authRoute(req('/api/auth/login',undefined,{company:legacyCompany,email:legacyPerson.email,password:secret}),{params:Promise.resolve({action:'login'})});
+ const pendingLegacySignIn=legacySignIn(password);
+ let resetDuringSignIn: ReturnType<typeof redeemThroughRoute> | undefined;
+ let overlapTimer: ReturnType<typeof setTimeout> | undefined;
+ const overlapDeadline=new Promise<never>((_,reject)=>{
+   overlapTimer=setTimeout(()=>reject(new Error('Legacy sign-in and reset did not reach the expected identity operations')),8000);
+ });
+ try {
+   await Promise.race([legacyCreateStarted.promise,pendingLegacySignIn.then(response=>{
+     throw new Error(`Legacy sign-in finished before identity creation (${response.status})`);
+   }),overlapDeadline]);
+   resetDuringSignIn=redeemThroughRoute(legacyResetToken,'reset',resetPassword);
+   const resetResult=await Promise.race([resetDuringSignIn,overlapDeadline]);
+   assert.equal(resetResult.status,200,'A valid reset succeeds when the first legacy sign-in creates the identity');
+   assert.ok(resetResult.cookies.get('lattice_session'));
+ } finally {
+   clearTimeout(overlapTimer);
+   pauseAuthentication=undefined;
+   pauseCreation=undefined;
+   allowLegacyCreate.resolve();
+   legacyIdentityCreated.resolve();
+   await Promise.allSettled([pendingLegacySignIn,resetDuringSignIn]);
+ }
+ const supersededLogin=await pendingLegacySignIn;
+ assert.equal(supersededLogin.status,401);
+ assert.equal(supersededLogin.cookies.has('lattice_session'),false);
+ assert.equal((await legacySignIn(password)).status,401);
+ assert.equal((await legacySignIn(resetPassword)).status,200);
+ const consumedLegacyReset=await redeemThroughRoute(legacyResetToken,'reset',resetPassword);
+ assert.equal(consumedLegacyReset.status,400);
+ assert.equal((await consumedLegacyReset.json()).error,'TOKEN_INVALID_OR_EXPIRED');
+ console.log('PASS: a reset racing first legacy sign-in succeeds once and only the reset password can sign in');
+
  const expired=await invitePerson('drew');
  const expiredToken=new URL(expired.syntheticLink!,'http://local').searchParams.get('token')!;
  await db.update(schema.tokens).set({expires:new Date(0)}).where(eq(schema.tokens.hash,digest(expiredToken)));
@@ -169,7 +244,27 @@ async function main(){
  await db.update(schema.throttles).set({count:99}).where(eq(schema.throttles.key,admissionKey));
  await fail(()=>redeem({token:drewToken,kind:'invite',password}),'TOKEN_INVALID_OR_EXPIRED');
  assert.equal((await getWorkspace(req('/api/workspace',cookies.manager))).status,200);assert.equal((await getWorkspace(req('/api/workspace',cookies.alex))).status,200);
- assert.deepEqual(await recover({company,email:'absent@workflow.test'}),{ok:true});
+ const companyOutbox=()=>db.select().from(schema.notices).where(eq(schema.notices.companyId,company)).orderBy(schema.notices.id);
+ const outboxBeforeRecovery=await companyOutbox();
+ const queries: string[]=[];
+ recoveryQueries=queries;
+ try {
+   // These direct handlers do not have a Next server. Stub only registration of
+   // the post-response scheduling task, which the production smoke test covers.
+   const work={afterContext:{after(){}}} as unknown as WorkStore;
+   const request={type:'request'} as RequestStore;
+   const response=await workAsyncStorage.run(work,()=>workUnitAsyncStorage.run(request,()=>
+     authRoute(req('/api/auth/recover',undefined,{company,email:'absent@workflow.test'}),{params:Promise.resolve({action:'recover'})}),
+   ));
+   assert.equal(response.status,200);
+   assert.deepEqual(await response.json(),{ok:true});
+ } finally {
+   recoveryQueries=undefined;
+ }
+ const recoverySql=queries.join('\n');
+ assert.match(recoverySql,/from "people"/i);
+ assert.doesNotMatch(recoverySql,/for update|"(?:assignments|advice_requests|auth_tokens|notification_outbox)"/i);
+ assert.deepEqual(await companyOutbox(),outboxBeforeRecovery);
  const expiredSession=await newSession(db as unknown as Database,{companyId:company,personId:hr.personId},0);await db.update(schema.sessions).set({expires:new Date(0)}).where(eq(schema.sessions.hash,digest(expiredSession)));assert.equal((await getWorkspace(req('/api/workspace',expiredSession))).status,401);
  await fail(()=>invite(hr,{personId:person('drew').id}),'ALREADY_ACTIVATED');
  const m=nativeAccounts.get(person('manager').email)!;
@@ -448,6 +543,54 @@ async function main(){
  const closedBeforeDispatch=await command<Cycle>(hr,'cycle',{name:'Close before dispatch',start:at(-1),nominationDue:at(1),reviewDue:at(2),releaseDate:at(3),participantIds:currentPeople.map(p=>p.id),templateIds:templates.map(t=>t.id)});await runOutbox(disabledMail);await command(hr,'cycle.status',{id:closedBeforeDispatch.id,revision:0,status:'closed',reason:'Test lifecycle transition'});const beforeClosedSend=sent.length;await runOutbox(good);assert.equal(sent.length,beforeClosedSend);assert.ok((await state()).notices.filter(n=>n.cycleId===closedBeforeDispatch.id).every(n=>n.status==='stale'));
  rState=await state();const rc=rState.cycles.find(c=>c.id===reminderCycle.id)!;await command(hr,'cycle.status',{id:rc.id,revision:rc.revision,status:'closed',reason:'Test lifecycle transition'});await runOutbox(good);assert.ok((await state()).notices.filter(n=>n.cycleId===rc.id).every(n=>n.status==='sent'||n.status==='stale'));
  console.log('PASS 7: native SES command and conservative failures, missing-provider diagnostics, retry/backoff, parallel dedupe, stale submission/closure and protected job endpoint; no external sends');
+
+ const casey=(await state()).people.find(person=>person.email===caseyEmail)!;
+ assert.notEqual(casey.managerId,hr.personId);
+ const verificationStarted=Promise.withResolvers<void>();
+ const releaseVerification=Promise.withResolvers<void>();
+ pauseAuthentication=email=>{
+   if(email!==casey.email)return;
+   verificationStarted.resolve();
+   return releaseVerification.promise;
+ };
+ const signIn=()=>authRoute(req('/api/auth/login',undefined,{company,email:casey.email,password:resetPassword}),{params:Promise.resolve({action:'login'})});
+ const caseySessionCount=()=>db.$count(schema.sessions,and(eq(schema.sessions.companyId,company),eq(schema.sessions.personId,casey.id)));
+ const sessionsBeforeSignIn=await caseySessionCount();
+ const pendingSignIn=signIn();
+ const duringVerification=async()=>{
+   await Promise.race([verificationStarted.promise,pendingSignIn.then(response=>{
+     throw new Error(`Sign-in finished before the identity fixture was paused (${response.status})`);
+   })]);
+   const created=await postWorkspace(req('/api/workspace',hrCookie,{
+     command:'person.create',email:'new-hire@workflow.test',name:'New Hire',team:'Product',title:'Specialist',role:'employee',
+   }));
+   assert.equal(created.status,200,'An unrelated workspace mutation commits while identity verification is pending');
+   const transferred=await postWorkspace(req('/api/workspace',hrCookie,{
+     command:'person.update',id:casey.id,revision:casey.revision||0,name:casey.name,team:casey.team,title:casey.title,
+     role:casey.role,active:casey.active,managerId:hr.personId,
+   }));
+   assert.equal(transferred.status,200,'A manager transfer commits while identity verification is pending');
+ };
+ let timer: ReturnType<typeof setTimeout> | undefined;
+ const deadline=new Promise<never>((_,reject)=>{
+   timer=setTimeout(()=>reject(new Error('Workspace mutations did not finish while identity verification was pending')),8000);
+ });
+ const workspaceMutations=duringVerification();
+ try {
+   await Promise.race([workspaceMutations,deadline]);
+ } finally {
+   clearTimeout(timer);
+   pauseAuthentication=undefined;
+   releaseVerification.resolve();
+   await Promise.allSettled([pendingSignIn,workspaceMutations]);
+ }
+ const rejectedSignIn=await pendingSignIn;
+ assert.equal(rejectedSignIn.status,401);
+ assert.deepEqual(await rejectedSignIn.json(),{error:'INVALID_CREDENTIALS'});
+ assert.equal(rejectedSignIn.cookies.has('lattice_session'),false);
+ assert.equal(await caseySessionCount(),sessionsBeforeSignIn);
+ assert.equal((await signIn()).status,200,'A fresh sign-in uses the current authorization version');
+ console.log('PASS: sign-in verification leaves the workspace free to write, a manager transfer invalidates the pending sign-in, and unknown recovery skips workspace reads and mail');
 
  const before=await state();const backup=await client.dumpDataDir('gzip');await writeFile(join(folder,'backup.tar.gz'),Buffer.from(await backup.arrayBuffer()));await client.close();
  client=new PGlite(join(folder,'source'));db=drizzle(client,{schema});setTestDb(db as unknown as Database);assert.deepEqual(await state(),before);

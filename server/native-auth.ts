@@ -93,11 +93,26 @@ export async function claimIdentity(address: string, password: string) {
 
 export async function recoverIdentity(address: string, password: string, boundUid?: string) {
   const service = identities();
-  const account = await service.find(address);
+  let account = await service.find(address);
   requireThat(!account?.disabled && (!boundUid || account?.uid === boundUid), 'MANAGED_IDENTITY_UNAVAILABLE', 409);
-  if (!account) return claimIdentity(address, password);
+
+  if (!account) {
+    let created: Identity | undefined;
+    try { created = await service.create(address, password); }
+    catch (error) { if (code(error) !== 'auth/email-already-exists') throw error; }
+    if (created) {
+      const uid = await service.authenticate(address, password);
+      requireThat(uid === created.uid, 'MANAGED_IDENTITY_UNAVAILABLE', 409);
+      return uid;
+    }
+    // A legacy sign-in can provision the identity after the reset lookup.
+    account = await service.find(address);
+  }
+  requireThat(account && !account.disabled && (!boundUid || account.uid === boundUid), 'MANAGED_IDENTITY_UNAVAILABLE', 409);
   await service.changePassword(account.uid, password);
-  return service.authenticate(address, password);
+  const uid = await service.authenticate(address, password);
+  requireThat(uid === account.uid, 'MANAGED_IDENTITY_UNAVAILABLE', 409);
+  return uid;
 }
 
 export async function verifyNativeSession(uid: string, issuedAt: Date) {

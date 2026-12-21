@@ -9,8 +9,11 @@ import { resolveAdvice, sendAdvice } from './advice';
 const uid=()=>randomUUID(); const now=()=>new Date(Date.now()).toISOString();
 const roles=['hr_admin','manager','employee'];
 export function audit(s:State,p:Person,action:string,targetId:string,reason?:string) {s.audits.push({id:uid(),actorId:p.id,action,targetId,at:now(),...(reason?{reason}:{})});}
+export function newNotice(recipientId:string,kind:State['notices'][number]['kind'],key:string,href:string):State['notices'][number] {
+  return {id:uid(),recipientId,kind,key,href,status:'pending',attempts:0,nextAttempt:now(),read:false};
+}
 export function enqueue(s:State,recipientId:string,kind:State['notices'][number]['kind'],key:string,href:string,extra:Partial<State['notices'][number]>={}) {
-  if(!s.notices.some(n=>n.key===key)) s.notices.push({id:uid(),recipientId,kind,key,href,status:'pending',attempts:0,nextAttempt:now(),read:false,...extra});
+  if(!s.notices.some(n=>n.key===key)) s.notices.push({...newNotice(recipientId,kind,key,href),...extra});
 }
 export function stale(s:State) {
   for(const n of s.notices) {

@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { and, eq, ne, sql, gt, inArray } from 'drizzle-orm';
-import { getDb, transaction, loadState, persistState, uniqueEmail, waitForDbReady, Database } from './db';
+import { getDb, transaction, withCompanyLock, persistState, uniqueEmail, personById, waitForDbReady, Database } from './db';
 import { Actor, AppError, email, id, text, requireThat, emptyState } from './model';
-import { companies, DEMO_COMPANY, people, sessions, tokens } from './schema';
-import { audit, enqueue, stale } from './service';
+import { companies, DEMO_COMPANY, notices, people, sessions, tokens } from './schema';
+import { audit, enqueue, newNotice } from './service';
 import { member, hr } from './policy';
 import { claimIdentity, identities, recoverIdentity } from './native-auth';
 import { enrollPublisher, sendPublisherLink } from './publisher';
@@ -14,20 +14,31 @@ export async function login(input:Record<string,unknown>) {
  const password=typeof input.password==='string'&&input.password.length<=256?input.password:'';
  await throttle('login:'+companyId+':'+address);
  await throttle('global-login',300);
- return transaction(companyId,async(s,db)=>{
-   const p=s.people.find(p=>p.email===address);
-   requireThat(p?.active&&(!role||p.role===role)&&password,'INVALID_CREDENTIALS',401);
-   if (p.managedUid) {
-     requireThat(await identities().authenticate(address,password)===p.managedUid,'INVALID_CREDENTIALS',401);
-   } else {
-     // Legacy verification is a one-time transfer. Even the first session
-     // requires a successful managed credential exchange.
-     requireThat(await verifyPassword(password,p.passwordHash),'INVALID_CREDENTIALS',401);
-     p.managedUid=await claimIdentity(address,password);
-     p.passwordHash='';
-     p.authVersion++;
+ const candidate=await uniqueEmail(getDb(),companyId,address);
+ requireThat(candidate?.active&&(!role||candidate.role===role)&&password,'INVALID_CREDENTIALS',401);
+
+ let managedUid: string;
+ if (candidate.managedUid) {
+   managedUid=await identities().authenticate(address,password);
+   requireThat(managedUid===candidate.managedUid,'INVALID_CREDENTIALS',401);
+ } else {
+   // A legacy sign-in still requires a successful managed credential exchange.
+   requireThat(await verifyPassword(password,candidate.passwordHash),'INVALID_CREDENTIALS',401);
+   managedUid=await claimIdentity(address,password);
+ }
+
+ return withCompanyLock(companyId,async db=>{
+   const person=await personById(db,companyId,candidate.id);
+   requireThat(person?.active&&person.id===candidate.id&&person.email===address&&person.role===candidate.role&&
+     person.authVersion===candidate.authVersion&&person.managedUid===candidate.managedUid&&
+     person.passwordHash===candidate.passwordHash,'INVALID_CREDENTIALS',401);
+   if (!person.managedUid) {
+     person.managedUid=managedUid;
+     person.passwordHash='';
+     person.authVersion++;
+     await db.update(people).set({data:person}).where(and(eq(people.companyId,companyId),eq(people.id,person.id)));
    }
-   return newSession(db,{companyId,personId:p.id},p.authVersion);
+   return newSession(db,{companyId,personId:person.id},person.authVersion);
  }).catch(e=>{if(e instanceof AppError&&e.code==='NOT_FOUND')throw new AppError('INVALID_CREDENTIALS',401);throw e;});
 }
 async function requireNewCompany(db:Database) {
@@ -73,7 +84,21 @@ export async function invite(actor:Actor,input:Record<string,unknown>) {
 }
 export async function recover(input:Record<string,unknown>) {
  const address=email(input.email),companyId=id(input.company);await throttle('recover:'+companyId+':'+address,4);await throttle('global-recover',100);
- try{return await transaction(companyId,async(s,db)=>{const p=s.people.find(x=>x.email===address&&x.active);if(!p)return{ok:true};const issued=await issueToken(db,companyId,p,'reset');enqueue(s,p.id,'reset',issued.hash,'/login');return{ok:true,...(process.env.APP_ENV==='synthetic'&&process.env.NODE_ENV!=='production'&&!process.env.DATABASE_URL&&address.endsWith('.test')?{syntheticLink:`/login?token=${issued.value}&kind=reset`}:{})};});}catch(e){if(e instanceof AppError&&e.code==='NOT_FOUND')return{ok:true};throw e;}
+ const candidate=await uniqueEmail(getDb(),companyId,address);
+ if(!candidate?.active)return {ok:true};
+ try {
+   return await withCompanyLock(companyId,async db=>{
+     const person=await personById(db,companyId,candidate.id);
+     if(!person?.active||person.id!==candidate.id||person.email!==address)return {ok:true};
+     const issued=await issueToken(db,companyId,person,'reset');
+     const notice=newNotice(person.id,'reset',issued.hash,'/login');
+     await db.insert(notices).values({companyId,id:notice.id,data:notice});
+     return {ok:true,...(process.env.APP_ENV==='synthetic'&&process.env.NODE_ENV!=='production'&&!process.env.DATABASE_URL&&address.endsWith('.test')?{syntheticLink:`/login?token=${issued.value}&kind=reset`}:{})};
+   });
+ } catch(e) {
+   if(e instanceof AppError&&e.code==='NOT_FOUND')return {ok:true};
+   throw e;
+ }
 }
 export async function redeem(input:Record<string,unknown>) {
  const value=text(input.token,100),kind=text(input.kind,20);requireThat(kind==='invite'||kind==='reset');
