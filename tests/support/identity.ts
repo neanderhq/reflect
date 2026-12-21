@@ -3,10 +3,11 @@ import { AppError } from '../../server/model';
 import { claimIdentity, setTestIdentity } from '../../server/native-auth';
 import { setTestPublisher } from '../../server/publisher';
 
-export function useIdentityFixture() {
+export function useIdentityFixture(beforeAuthenticate?: (email: string) => Promise<void> | undefined) {
   const accounts = new Map<string, { uid: string; email: string; password: string; disabled?: boolean }>();
   setTestIdentity({
     async authenticate(email,password) {
+      await beforeAuthenticate?.(email);
       const user=accounts.get(email);
       if (!user || user.password!==password || user.disabled) throw new AppError('INVALID_CREDENTIALS',401);
       return user.uid;
