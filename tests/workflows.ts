@@ -144,9 +144,11 @@ async function main(){
  assert.equal((await repeatedReset.json()).error,'TOKEN_INVALID_OR_EXPIRED');
  console.log('PASS: invitation redemption revokes outstanding reset grants and fresh reset grants work once');
 
+ const legacyCompany='legacy-reset-workspace';
  const legacyPerson={...foreignPerson,id:'legacy-reset-overlap',email:'legacy-reset@isolation.test'};
- await db.insert(schema.people).values({companyId:other,id:legacyPerson.id,data:legacyPerson});
- const legacyReset=await recover({company:other,email:legacyPerson.email});
+ await db.insert(schema.companies).values({id:legacyCompany,name:'Legacy reset workspace'});
+ await db.insert(schema.people).values({companyId:legacyCompany,id:legacyPerson.id,data:legacyPerson});
+ const legacyReset=await recover({company:legacyCompany,email:legacyPerson.email});
  assert.ok(legacyReset.syntheticLink);
  const legacyResetToken=new URL(legacyReset.syntheticLink,'http://local').searchParams.get('token')!;
  const legacyCreateStarted=Promise.withResolvers<void>();
@@ -167,7 +169,7 @@ async function main(){
    if(email===legacyPerson.email&&secret===password)legacyIdentityCreated.resolve();
    return undefined;
  };
- const legacySignIn=(secret:string)=>authRoute(req('/api/auth/login',undefined,{company:other,email:legacyPerson.email,password:secret}),{params:Promise.resolve({action:'login'})});
+ const legacySignIn=(secret:string)=>authRoute(req('/api/auth/login',undefined,{company:legacyCompany,email:legacyPerson.email,password:secret}),{params:Promise.resolve({action:'login'})});
  const pendingLegacySignIn=legacySignIn(password);
  let resetDuringSignIn: ReturnType<typeof redeemThroughRoute> | undefined;
  let overlapTimer: ReturnType<typeof setTimeout> | undefined;
