@@ -1,7 +1,7 @@
 contract_version: 1
 minimum_neander_release: "2026.12.1797358504"
 id: reflect
-title: Performance Reviews
+title: Neander Performance Reviews
 description: |
   **Run thoughtful performance reviews in one workspace.**
 

@@ -5,7 +5,7 @@ import "./globals.css";
 import "./style.css";
 import "./family-controls.css";
 import type { ReactNode } from "react";
-export const metadata = { title: "Performance Reviews" };
+export const metadata = { title: "Neander Performance Reviews" };
 export default function Layout({ children }: { children: ReactNode }) {
   return <html lang="en"><body>{children}</body></html>;
 }

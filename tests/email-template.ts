@@ -12,13 +12,13 @@ for (const kind of ['invite', 'reset', 'assignment', 'reminder', 'release']) {
   previews.add(preview);
   assert.match(m.html, /<a class="email-action" href="https:\/\/example.test\/\?view=reviews&amp;review=1"[^>]*>[A-Z]/, 'action button');
   assert.ok(m.html.includes('東京 &amp; &lt;em&gt;Demo&lt;/em&gt;') && !m.html.includes('<em>'), 'company name escaped');
-  assert.match(m.text, /^Performance Reviews\n/);
+  assert.match(m.text, /^Neander Performance Reviews\n/);
   assert.ok(m.text.includes(input.url) && m.text.includes(input.company), 'plain-text link and company');
   assert.equal(m.subject, legacy.subject);
   assert.equal(m.text, legacy.text);
   for (const paragraph of m.text.split('\n').filter(line=>line.startsWith('For privacy') || line.startsWith('Your ') || line.startsWith('Use this link'))) {
     assert.ok(m.html.includes(paragraph));
   }
-  assert.doesNotMatch(m.html + m.text + m.subject, /Lattice|Neander|Brevo/);
+  assert.doesNotMatch(m.html + m.text + m.subject, /Lattice|Neander(?! Performance Reviews)|Brevo/);
 }
 console.log('PASS: five Reflect subjects, previews, actions, escaped company, equivalent plain text and legacy copy');

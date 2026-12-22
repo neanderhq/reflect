@@ -13,7 +13,7 @@ type Mode = 'login' | 'recover' | 'setup-link' | 'setup' | 'redeem';
 const headings = { login: 'Welcome back', recover: 'Recover access', 'setup-link': 'Set up a workspace', setup: 'Create your workspace', redeem: 'Set a password' };
 const submitLabels = { ...headings, login: 'Sign in', 'setup-link': 'Send sign-in link' };
 const descriptions = {
-  login: 'Sign in to your Performance Reviews workspace.',
+  login: 'Sign in to your Neander Performance Reviews workspace.',
   recover: 'Enter your workspace ID and email to get a reset link.',
   'setup-link': 'Use the email address you published with in Neander.',
   setup: 'Use the email that received the link and choose a password for your HR administrator account.',
@@ -75,12 +75,12 @@ export default function Login() {
     } catch (cause) {
       const code = cause instanceof Error ? cause.message : 'Request failed.';
       const messages: Record<string,string> = {
-        INVALID_CREDENTIALS: 'Check your workspace, email and password. If you already use Performance Reviews with this email, use that password.',
+        INVALID_CREDENTIALS: 'Check your workspace, email and password. If you already use Neander Performance Reviews with this email, use that password.',
         WORKSPACE_EXISTS: 'This app already has a workspace. Sign in with your staff account.',
         WORKSPACE_ID_RESERVED: 'Choose a different workspace ID.',
         SETUP_NOT_AUTHORIZED: 'Use the email address you published with in Neander.',
         PUBLISHER_LINK_INVALID: 'This sign-in link is invalid or expired. Request a new link.',
-        PUBLISH_FIRST: 'Publish in Neander before setting up Performance Reviews.',
+        PUBLISH_FIRST: 'Publish in Neander before setting up Neander Performance Reviews.',
         PUBLISHER_VERIFICATION_REQUIRED: 'The original publisher needs to verify their account in Neander.',
         TOKEN_INVALID_OR_EXPIRED: 'This link has expired or was already used. Request a new invitation from HR or reset your password if your account is active.',
         MANAGED_SIGN_IN_UNAVAILABLE: 'Managed sign-in is unavailable. Try again shortly.',
@@ -103,11 +103,11 @@ export default function Login() {
   </div>;
   return <main className="login-shell">
     <div className="login-column">
-      <div className="login-brand"><span data-ui="brand-mark" data-auth="" aria-hidden="true"><Layers3 /></span><span data-ui="brand-name">Performance Reviews</span></div>
+      <div className="login-brand"><span data-ui="brand-mark" data-auth="" aria-hidden="true"><Layers3 /></span><span data-ui="brand-name">Neander Performance Reviews</span></div>
       <Card className="login-card">
         <div className="login-header">
           <h1 ref={title} tabIndex={-1}>{headings[mode]}</h1>
-          <p>{mode==='redeem'?(link.kind==='invite'?'Set your password to join your Performance Reviews workspace.':'Choose a new password for your Performance Reviews account.'):descriptions[mode]}</p>
+          <p>{mode==='redeem'?(link.kind==='invite'?'Set your password to join your Neander Performance Reviews workspace.':'Choose a new password for your Neander Performance Reviews account.'):descriptions[mode]}</p>
         </div>
         <form className="login-form" method="post" onSubmit={submit}>
           {mode !== 'redeem' && <>

@@ -1,19 +1,19 @@
 // One layout for every Reflect email: product heading, readable spacing, a clear action button,
 // a small footer, and a matching plain-text fallback. Notices never include review content.
-export const PRODUCT_NAME = 'Performance Reviews';
+export const PRODUCT_NAME = 'Neander Performance Reviews';
 
 const escapeHtml = (v: string) => v.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 
 const copy: Record<string, { subject: string; preview: string; heading: string; body: string; action: string }> = {
-  invite: { preview: 'Set your password to join your company workspace. The link expires in one hour.', subject: 'Your Performance Reviews invitation', heading: "You're invited to Performance Reviews", body: 'Your company uses Performance Reviews for performance reviews. Set your password to activate your account. The link works once and expires in 1 hour.', action: 'Set your password' },
-  reset: { preview: 'Choose a new password using the one-hour link.', subject: 'Reset your Performance Reviews password', heading: 'Reset your password', body: 'Use this link to choose a new password. It works once and expires in 1 hour. If you did not ask for a reset, you can ignore this email.', action: 'Choose a new password' },
-  assignment: { preview: 'Open the review and work on your private draft.', subject: 'You have a review to complete', heading: 'You have a review to complete', body: 'A performance review is waiting for you in Performance Reviews. Your answers are saved as a private draft until you submit.', action: 'Open the review' },
+  invite: { preview: 'Set your password to join your company workspace. The link expires in one hour.', subject: 'Your Neander Performance Reviews invitation', heading: "You're invited to Neander Performance Reviews", body: 'Your company uses Neander Performance Reviews for performance reviews. Set your password to activate your account. The link works once and expires in 1 hour.', action: 'Set your password' },
+  reset: { preview: 'Choose a new password using the one-hour link.', subject: 'Reset your Neander Performance Reviews password', heading: 'Reset your password', body: 'Use this link to choose a new password. It works once and expires in 1 hour. If you did not ask for a reset, you can ignore this email.', action: 'Choose a new password' },
+  assignment: { preview: 'Open the review and work on your private draft.', subject: 'You have a review to complete', heading: 'You have a review to complete', body: 'A performance review is waiting for you in Neander Performance Reviews. Your answers are saved as a private draft until you submit.', action: 'Open the review' },
   reminder: { preview: 'Open your unfinished review before the deadline.', subject: 'Reminder: a review is due soon', heading: 'A review is due soon', body: 'You still have a performance review to complete before the deadline.', action: 'Open the review' },
-  release: { preview: 'Read and acknowledge your released review in Performance Reviews.', subject: 'Your review results are available', heading: 'Your review results are available', body: 'Your released review results are ready to read and acknowledge in Performance Reviews.', action: 'View your results' },
+  release: { preview: 'Read and acknowledge your released review in Neander Performance Reviews.', subject: 'Your review results are available', heading: 'Your review results are available', body: 'Your released review results are ready to read and acknowledge in Neander Performance Reviews.', action: 'View your results' },
 };
 
 export function renderEmail(v: { kind: string; url: string; company?: string; format?: 1 | 2 }) {
-  const c = copy[v.kind] ?? { preview: 'Open Performance Reviews to see the update.', subject: 'Performance Reviews notification', heading: 'Performance Reviews notification', body: 'You have an update in Performance Reviews.', action: 'Open Performance Reviews' };
+  const c = copy[v.kind] ?? { preview: 'Open Neander Performance Reviews to see the update.', subject: 'Neander Performance Reviews notification', heading: 'Neander Performance Reviews notification', body: 'You have an update in Neander Performance Reviews.', action: 'Open Neander Performance Reviews' };
   const company = v.company?.trim() || PRODUCT_NAME;
   const privacy = 'For privacy, this email never includes review content.';
   const footer = `Sent by ${PRODUCT_NAME} on behalf of ${company}. This link is personal: please do not forward this email.`;
