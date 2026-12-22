@@ -51,14 +51,19 @@ export async function persistState(db: Database, companyId: string, before: Stat
     for (const row of before[key]) if (!remaining.has(row.id)) throw new AppError('HISTORY_DELETION_FORBIDDEN',409);
   }
 }
-export async function transaction<T>(companyId: string, fn:(state:State, db:Database)=>Promise<T> | T):Promise<T> {
+export async function withCompanyLock<T>(companyId: string, fn:(db:Database)=>Promise<T>):Promise<T> {
   await waitForDbReady();
   return getDb().transaction(async raw=>{
     const db = raw as unknown as Database;
     await db.execute(sql`SET LOCAL lock_timeout = '15000ms'`);
     await db.execute(sql`SET LOCAL statement_timeout = '20000ms'`);
-    const company = await db.select().from(schema.companies).where(eq(schema.companies.id,companyId)).for('update');
+    const company = await db.select({id:schema.companies.id}).from(schema.companies).where(eq(schema.companies.id,companyId)).for('update');
     requireThat(company.length,'NOT_FOUND',404);
+    return fn(db);
+  });
+}
+export async function transaction<T>(companyId: string, fn:(state:State, db:Database)=>Promise<T> | T):Promise<T> {
+  return withCompanyLock(companyId,async db=>{
     const state = await loadState(db,companyId); const before = structuredClone(state);
     const result = await fn(state,db);
     await persistState(db,companyId,before,state);
@@ -67,5 +72,12 @@ export async function transaction<T>(companyId: string, fn:(state:State, db:Data
 }
 export async function readActor(actor: Actor) { return transaction(actor.companyId, s=>{ const person=s.people.find(p=>p.id===actor.personId && p.active); requireThat(person,'SESSION_REVOKED',401); return {state:s,person}; }); }
 export async function uniqueEmail(db: Database, companyId:string, address:string) {
-  const rows = await db.select().from(schema.people).where(and(eq(schema.people.companyId, companyId),sql`${schema.people.data}->>'email' = ${address}`)); return rows[0];
+  const [row] = await db.select({person:schema.people.data}).from(schema.people)
+    .where(and(eq(schema.people.companyId,companyId),sql`${schema.people.data}->>'email' = ${address}`)).limit(1);
+  return row?.person;
+}
+export async function personById(db: Database, companyId:string, personId:string) {
+  const [row] = await db.select({person:schema.people.data}).from(schema.people)
+    .where(and(eq(schema.people.companyId,companyId),eq(schema.people.id,personId)));
+  return row?.person;
 }
