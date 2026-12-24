@@ -249,3 +249,6 @@ body [data-ui="shell-header"] {
   z-index: 20;
   background-color: var(--background, Canvas);
 }
+
+/* Product identity */
+[data-ui="brand-mark"] { background: #5b21b6; color: #fff; }
