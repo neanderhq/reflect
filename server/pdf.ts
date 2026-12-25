@@ -9,8 +9,8 @@ export async function reportPdf(rows:ReportRow[]) {
  const wrap=(value:string,size:number,f=font)=>{const out:string[]=[];let cur='';for(const w of safe(value).split(' ')){const next=cur?`${cur} ${w}`:w;if(f.widthOfTextAtSize(next,size)>W-2*M&&cur){out.push(cur);cur=w;}else cur=next;}if(cur)out.push(cur);return out;};
  let page:PDFPage=doc.addPage([W,H]),y=TOP;
  const text=(v:string,size:number,f=font,color=ink)=>{page.drawText(v,{x:M,y,size,font:f,color});};
- const continuation=()=>{page=doc.addPage([W,H]);y=TOP;text('Reflect | Performance report (continued)',10,bold,muted);y-=24;};
- text('Reflect | Performance report',16,bold);y-=24;
+ const continuation=()=>{page=doc.addPage([W,H]);y=TOP;text('Neander Performance Reviews | Performance report (continued)',10,bold,muted);y-=24;};
+ text('Neander Performance Reviews | Performance report',16,bold);y-=24;
  for(const l of wrap('Submitted, nonblank ratings only. Cohorts below each cycle privacy threshold are suppressed.',10)){text(l,10,font,muted);y-=15;}
  y-=12;
  for(const r of rows){
@@ -22,6 +22,6 @@ export async function reportPdf(rows:ReportRow[]) {
   page.drawLine({start:{x:M,y:y+6},end:{x:W-M,y:y+6},thickness:.5,color:rgb(.85,.87,.9)});y-=16;
  }
  const total=doc.getPageCount();
- for(const [i,p] of doc.getPages().entries())p.drawText(`Reflect | Page ${i+1} of ${total}`,{x:M,y:36,size:9,font,color:muted});
+ for(const [i,p] of doc.getPages().entries())p.drawText(`Neander Performance Reviews | Page ${i+1} of ${total}`,{x:M,y:36,size:9,font,color:muted});
  return doc.save();
 }

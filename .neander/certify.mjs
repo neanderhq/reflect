@@ -101,7 +101,7 @@ try {
   await app('/api/auth/recover', {
     method: 'POST', headers, anonymous: true, body: { company, email: inbox },
   });
-  messageId = await waitForMail(/^Reset your Reflect password$/, '/login?');
+  messageId = await waitForMail(/^Reset your Neander Performance Reviews password$/, '/login?');
 } finally {
   await app('/api/auth/logout', { method: 'POST', headers, body: {} });
 }

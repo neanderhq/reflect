@@ -1,6 +1,6 @@
 export async function handler(event) {
   if (typeof event?.proof !== 'string' || !/^[0-9a-f]{64}$/.test(event.proof)) {
-    throw new Error('Reflect outbox proof is invalid');
+    throw new Error('Neander Performance Reviews outbox proof is invalid');
   }
   if (!process.env.REFLECT_JOBS_URL) throw new Error('Reflect outbox origin is unavailable');
   const response = await fetch(process.env.REFLECT_JOBS_URL, {
