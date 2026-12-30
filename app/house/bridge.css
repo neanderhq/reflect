@@ -1,3 +1,4 @@
+@import "./actions-and-data.css";
 /* Existing application controls mapped to the shared workspace palette. */
 body { background: var(--background); color: var(--foreground); font-size: 14px; line-height: 1.5; }
 html.dark { color-scheme: dark; }
@@ -33,7 +34,7 @@ body [data-app-sidebar] button, body [data-side-icon] { border: none; font: inhe
   body :is(.auth-card, .authCard, .login-card) { max-width: calc(100vw - 32px); }
   body :is(.auth, .authPage, .auth-page, .login-shell) input { min-height: 44px; font-size: 16px; }
 }
-:root { --product-mark:#ede9fe; }
+:root { --product-mark-foreground:#6d28d9; --product-mark:#ede9fe; }
 .review-body { min-width:0; display:flex; flex-direction:column; gap:24px; }
 .review-body > .page-heading {margin:0;align-items:center}
 .review-body :is(.workspace-footer,.page-heading) {flex-wrap:wrap;gap:12px;}
@@ -41,3 +42,31 @@ body [data-app-sidebar] button, body [data-side-icon] { border: none; font: inhe
 .review-body :is(.action-row,.review-row) {padding-block:14px;}
 .dark :is(.login-card,.login-shell,.workspace-dialog,.notification-row) {background-color:var(--card);color:var(--foreground)}
 @media(max-width:640px){.heading-actions {flex-wrap:wrap;} .review-body{gap:16px}}
+
+[data-auth-page] [data-ui="brand-mark"] { color:var(--product-mark-foreground); background: var(--product-mark, var(--muted)); border-radius:50%; }
+[data-auth-page] [data-ui="brand-mark"] img {width:44px;height:44px}
+[data-auth-page] [data-auth-card] button[data-auth-reveal] {min-width:0;box-shadow:none}
+
+/* The outer card owns the edge. The viewport alone owns scrolling. */
+body :is(.card,[data-slot="card"],[data-panel]):has([data-table-scroll]) {
+  min-width:0; border:1px solid var(--border); border-radius:14px;
+  box-shadow:none; overflow:clip; background:var(--card);
+}
+body [data-table-scroll] {display:block; min-width:0; max-width:100%; overflow:auto; box-shadow:none;}
+body :is(.card,[data-slot="card"],[data-panel]) [data-table-scroll] {
+  border:0; border-radius:0; margin:0; background:transparent;
+}
+body [data-table-scroll] table {width:100%; border:0; box-shadow:none; border-radius:0;}
+body [data-table-scroll] thead th {background:var(--muted);color:var(--muted-foreground);box-shadow:none;border-radius:0;}
+body [data-table-scroll] tr:last-child > td {border-bottom:0;}
+body [data-slot="tabs-list"][data-variant="default"] {
+  display:inline-flex; align-items:center; width:fit-content; max-width:100%; min-height:36px;
+  padding:3px; gap:2px; border:0; border-radius:9px; background:var(--muted); overflow-x:auto; box-shadow:none;
+}
+body [data-slot="tabs-list"][data-variant="default"] > [data-slot="tabs-trigger"] {
+  flex:none; padding:0 12px; min-height:30px; height:30px; display:inline-flex; align-items:center;
+  gap:6px; justify-content:center; white-space:nowrap; font-size:14px; font-weight:500;
+  text-decoration:none; border:0; border-radius:6px; background:transparent; box-shadow:none;
+}
+body [data-slot="tabs-list"] > [data-slide-mark] {border-radius:6px;background:var(--segment-active);box-shadow:0 1px 2px #0002;}
+body [data-slot="tabs-list"]:not([data-slide-ready]) > [data-state="active"] {background:var(--segment-active);}

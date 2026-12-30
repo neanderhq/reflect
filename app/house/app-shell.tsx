@@ -12,7 +12,7 @@ import { themeKey } from "./theme"
 
 type Icon = ComponentType<{ "aria-hidden"?: boolean | "true" }>
 export type Destination = {
-  href: string; label: string; icon: Icon; count?: number
+  href: string; label: string; icon: Icon; count?: number; countLabel?: string
   /** For what opens over the page instead of replacing it, such as notifications. The page and its highlight stay.
    *  `href` still leads there from a new tab. While it is open, pass `expanded` and let `open` close it. */
   open?: () => void
@@ -113,9 +113,9 @@ function Sidebar({ rail = false, drawer = false, toggle, close, ...shell }: Shel
   const person = account ? personName(account) : ""
   const Link = shell.link ?? "a"
   const go: Follow = (event, href) => { close?.(); onNavigate?.(event, href) }
-  const list = (items: Destination[]) => items.map(({ href, label, icon: Glyph, count, open, expanded = false }) => (
+  const list = (items: Destination[]) => items.map(({ href, label, icon: Glyph, count, countLabel, open, expanded = false }) => (
     <Link key={href} href={href} data-ui="destination" data-hint={rail ? count === undefined ? label : `${label} · ${count}` : undefined} onClick={follow(href, open ? event => { event.preventDefault(); close?.(); open() } : go)} aria-haspopup={open && "dialog"} aria-expanded={open && expanded} aria-current={href === current && !open ? "page" : undefined}
-      aria-label={count === undefined ? label : `${label} ${count}`}>
+      aria-label={count === undefined ? label : `${label} ${countLabel ?? count}`}>
       <Glyph aria-hidden="true" /><span data-nav-label="">{label}</span>{count !== undefined && <Count value={count} />}
     </Link>
   ))

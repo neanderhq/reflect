@@ -1,5 +1,6 @@
 'use client';
 
+import { SignInPage } from "../house/auth";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { safeRedirect } from '@/lib/safe-redirect';
 import { Layers3 } from 'lucide-react';
@@ -101,6 +102,9 @@ export default function Login() {
   const field = (id: string, label: string, input: ReactNode, aside?: ReactNode) => <div className="login-field">
     <div className="login-label-row"><Label htmlFor={id}>{label}</Label>{aside}</div>{input}
   </div>;
+  if (String(mode) === 'login') return <SignInPage workspace minLength={12} maxLength={256}
+    busy={pending} error={error} notice={notice} onSubmit={submit} recover={() => navigate('recover')}
+    options={<button type="button" data-action="secondary" onClick={() => navigate('setup-link')}>Set up a new workspace</button>} />;
   return <main className="login-shell">
     <div className="login-column">
       <div className="login-brand"><span data-ui="brand-mark" data-auth="" aria-hidden="true"><Layers3 /></span><span data-ui="brand-name">Neander Performance Reviews</span></div>
