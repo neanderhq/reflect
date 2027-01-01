@@ -34,8 +34,8 @@ importers:
         specifier: 5.3.0
         version: 5.3.0
       '@next/env':
-        specifier: 16.5.0
-        version: 16.5.0
+        specifier: 16.5.3
+        version: 16.5.3
       class-variance-authority:
         specifier: 0.7.1
         version: 0.7.1
@@ -1075,6 +1075,9 @@ packages:
 
   '@next/env@16.5.0':
     resolution: {integrity: sha512-OjJ76ZNpTqioAHu8DI2MEx5J0hmHwaRHq/rN7KHb0HkjNiryFwvcQ+6hg3WrrFaIBrA7CyyeYm0Sbsy2FQw5uA==}
+
+  '@next/env@16.5.3':
+    resolution: {integrity: sha512-nbG6LWUHzmaOmclRdHMWDlSUXqnCcYGlnDjSWCWt5YeuKNsRec3GQaBuG6mdK1lDYPnGTm6eurl7qbI4rwadwA==}
 
   '@next/safe-image-optimization-darwin-arm64@0.0.5':
     resolution: {integrity: sha512-eLmNqQUXb15/Rxdax/VJAgumutFqlSs5pcWYFYv/34UXaI9uTaguhBcPCkSlJWzrpmtLhDWR/iF86efmmcglJA==}
@@ -5653,6 +5656,8 @@ snapshots:
       - supports-color
 
   '@next/env@16.5.0': {}
+
+  '@next/env@16.5.3': {}
 
   '@next/safe-image-optimization-darwin-arm64@0.0.5':
     optional: true
