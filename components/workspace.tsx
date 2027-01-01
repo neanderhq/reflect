@@ -117,7 +117,11 @@ export default function Workspace() {
  async function action(command:string,input:Record<string,unknown>={}){try{await run(command,input);}catch(e){setError(errorText(e));}}
  const focused=()=>document.activeElement instanceof HTMLElement&&document.activeElement!==document.body?document.activeElement:null;
  /** Back to what opened it, or to the page title when that is gone. */
- function focusBack(from:HTMLElement|null){setTimeout(()=>{const target=from?.isConnected&&!from.matches(':disabled')?from:document.querySelector<HTMLElement>('[data-drawer-body]')??document.querySelector<HTMLElement>('[data-page-heading] h1');target?.focus();},50);}
+ function focusBack(from:HTMLElement|null){setTimeout(()=>{const target=from?.isConnected&&!from.matches(':disabled')?from:document.querySelector<HTMLElement>('[data-drawer-body]')??document.querySelector<HTMLElement>('[data-page-heading] h1');
+   // A window opened meanwhile keeps the focus, and what is being typed there.
+   const top=[...document.querySelectorAll('[role="dialog"][data-state="open"],[role="alertdialog"][data-state="open"]')].at(-1);
+   if(!top||top.contains(target))target?.focus();
+ },50);}
  function modal(title:string,body:ReactNode,description?:string,look:Partial<Window>={}){opener.current=focused();setDialog({key:++windows.current,title,body,description,...look});}
  function closeWindow(){setDialog(null);focusBack(opener.current);opener.current=null;}
  function openRecord(id:string){
