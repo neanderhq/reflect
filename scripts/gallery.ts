@@ -12,7 +12,7 @@ import { syntheticState } from '../server/synthetic';
 import { galleryClock as clock, galleryClockArgs } from './gallery-clock';
 import { seedTemplate } from './seed-template';
 import { sparePort, startAuthFixture } from './service-fixtures';
-import { openView, signIn } from './verify-workspace-interactions';
+import { openView, signIn, recordRow } from './verify-workspace-interactions';
 
 const exec = promisify(execFile);
 const frame = { width: 1440, height: 1000 };
@@ -94,7 +94,7 @@ async function capture(browser: Browser, origin: string, signal: AbortSignal) {
   const shot = async (page: Page, name: string) => {
     signal.throwIfAborted();
     // An open modal makes the background navigation inert.
-    if (name === 'development-goal-from-results' || name === 'cycle-closeout') {
+    if (name === 'development-goal-from-results' || name === 'cycle-closeout' || name === 'private-advice') {
       await expect(page.getByRole('dialog')).toBeVisible();
     } else {
       await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible();
@@ -128,7 +128,7 @@ async function capture(browser: Browser, origin: string, signal: AbortSignal) {
   const hr = await shotPage();
   await signIn(hr, origin, 'hr@reflect.test', password);
   await expect(hr.getByText('Write your self reflection', { exact: true })).toBeVisible();
-  const deadlines = hr.getByText('Coming up', { exact: true }).locator('../..');
+  const deadlines = hr.getByRole('region', { name: 'Active cycles' });
   await expect(deadlines.getByText('Autumn growth reviews', { exact: true })).toBeVisible();
   await expect(deadlines.getByText(historyCycle.name, { exact: true })).toHaveCount(0);
   await shot(hr, 'cover');
@@ -145,7 +145,8 @@ async function capture(browser: Browser, origin: string, signal: AbortSignal) {
 
   const employee = await shotPage();
   await signIn(employee, origin, 'alex@reflect.test', password);
-  await openView(employee, 'History', 'History');
+  await openView(employee, 'Results', 'Results');
+  await recordRow(employee, /Alex Chen/).press('Enter');
   await expect(employee.getByText('Alex delivered clear, thoughtful work.')).toBeVisible();
   await employee.getByRole('button', { name: 'Create development goal' }).press('Enter');
   const goal = employee.getByRole('dialog', { name: 'Create development goal' });
@@ -155,7 +156,7 @@ async function capture(browser: Browser, origin: string, signal: AbortSignal) {
   const goalTitle = goal.getByLabel('Goal title');
   await goalTitle.fill('Lead clearer project check-ins');
   await goalTitle.blur();
-  await expect(goal.getByLabel('Action owner')).toHaveValue('alex');
+  await expect(goal.getByLabel('Action owner')).toHaveText('Alex Chen');
   await expect(goal.getByRole('button', { name: 'Save goal' })).toBeEnabled();
   await shot(employee, 'development-goal-from-results');
 
@@ -168,8 +169,9 @@ async function capture(browser: Browser, origin: string, signal: AbortSignal) {
   await openView(hr, 'Cycles', 'Review cycles');
   const cycle = historyCycle.name;
   const readyParticipants = ['Blair Patel', 'Casey Rossi'];
+  await recordRow(hr, cycle).press('Enter');
   for (const name of readyParticipants) {
-    await expect(hr.getByRole('button', { name: `View / edit summary — ${name}, ${cycle}` })).toBeVisible();
+    await expect(hr.getByRole('row', { name: new RegExp(name) })).toContainText('3 / 5');
   }
   await hr.getByRole('button', { name: 'Cycle closeout — ' + cycle }).press('Enter');
   const queue = hr.getByRole('dialog', { name: 'Cycle closeout · ' + cycle });
@@ -185,11 +187,14 @@ async function capture(browser: Browser, origin: string, signal: AbortSignal) {
   await shot(hr, 'cycle-closeout');
   await hr.keyboard.press('Escape');
   await expect(queue).toBeHidden();
+  await hr.keyboard.press('Escape');
+  await expect(hr.getByRole('dialog')).toBeHidden();
 
   const recipient = await shotPage();
   await signIn(recipient, origin, 'blair@reflect.test', password);
   await openView(recipient, /^Advice/, 'Private advice');
   await expect(recipient.getByText(advice, { exact: true })).toBeVisible();
+  await recordRow(recipient, advice).press('Enter');
   await expect(recipient.getByRole('button', { name: 'Reply', exact: true })).toBeVisible();
   await shot(recipient, 'private-advice');
   await openView(hr, /^Advice/, 'Private advice');
@@ -201,8 +206,8 @@ async function capture(browser: Browser, origin: string, signal: AbortSignal) {
   await shot(hr, 'people');
 
   await openView(hr, /^My reviews/, 'Reviews');
-  await expect(hr.getByRole('button', { name: /Your self reflection.*Autumn growth reviews.*Draft/ })).toBeVisible();
-  await expect(hr.getByRole('button', { name: /Your self reflection.*Spring review history.*Submitted/ })).toBeVisible();
+  await expect(hr.getByRole('row', { name: /Your self reflection.*Autumn growth reviews.*Draft/ })).toBeVisible();
+  await expect(hr.getByRole('row', { name: /Your self reflection.*Spring review history.*Submitted/ })).toBeVisible();
   await shot(hr, 'reviews');
   return images;
 }

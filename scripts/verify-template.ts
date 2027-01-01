@@ -78,7 +78,7 @@ async function main() {
     await page.goto(`${origin.origin}/login`);
     await expect(page).toHaveTitle(/Performance Reviews/);
     await page.getByLabel('Workspace ID').fill(DEMO_COMPANY);
-    await page.getByLabel('Email', { exact: true }).fill('hr@reflect.test');
+    await page.getByLabel('Email address', { exact: true }).fill('hr@reflect.test');
     await page.getByLabel('Password', { exact: true }).fill(password);
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
@@ -94,10 +94,10 @@ async function main() {
     assert.equal(before.me.role, 'hr_admin');
     const capture = process.env.REFLECT_CAPTURE_DIRECTORY;
     if (capture) { await mkdir(join(capture, 'screenshots'), { recursive: true }); await page.screenshot({ path: join(capture, 'thumbnail.png') }); }
-    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'People', exact: true }).click();
+    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'People', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'People', exact: true })).toBeVisible();
     if (capture) await page.screenshot({ path: join(capture, 'screenshots/people.png') });
-    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: /^My reviews/ }).click();
+    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: /^My reviews/ }).click();
     await expect(page.getByRole('heading', { name: 'Reviews', exact: true })).toBeVisible();
     if (capture) await page.screenshot({ path: join(capture, 'screenshots/reviews.png') });
     const action = before.actions[0];

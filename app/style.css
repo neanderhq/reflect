@@ -162,8 +162,6 @@
 .form-stack [role="alert"] { color: var(--destructive); }
 .login-shell [role="alert"] [data-slot="alert-description"] { color: color-mix(in srgb, var(--destructive) 82%, var(--foreground)); }
 .cycle-pulse, .feedback-block { border-top: 1px solid var(--border); padding-block: 10px; }
-.save-toast { background: var(--accent); margin-bottom: 14px; padding: 9px; border-radius: 6px; display: flex; gap: 8px; align-items: center; }
-.save-toast button { margin-left: auto; }
 
 
 /* Layout helpers used by the workspace views. */

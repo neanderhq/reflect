@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, type Browser, type Locator, type Page } from '@playwright/test';
+import { choose, chooseAction, recordRow } from './verify-workspace-interactions';
 import { type startAuthFixture, type startAwsFixture } from './service-fixtures';
 
 const company = 'pine-workshop';
@@ -18,6 +19,7 @@ const privateDraft = 'PINE_PRIVATE_DRAFT: Prepared examples for my first review.
 const adviceText = 'How can I make the next project handoff clearer?';
 const question = 'Share a concrete example from this review period.';
 const kinds = ['self','manager','upward','peer'];
+const typeNames: Record<string,string> = { self:'Self reflection', manager:'Manager review', upward:'Upward feedback', peer:'Peer review' };
 
 export async function verifyCompanyLaunch(
   browser: Browser, origin: string, password: string, auth: Awaited<ReturnType<typeof startAuthFixture>>,
@@ -42,15 +44,15 @@ export async function verifyCompanyLaunch(
   };
   const press=async(locator:Locator)=>locator.press('Enter');
   const view=async(page:Page,menu:string|RegExp,heading:string)=>{
-    const toggle = page.getByRole('button', { name: 'Open navigation' });
+    const toggle = page.getByRole('button', { name: 'Open menu' });
     if (await toggle.isVisible()) await press(toggle);
-    await press(page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:menu,exact:typeof menu==='string'}));
+    await press(page.getByRole('navigation',{name:/^(Main navigation|Manage)$/}).getByRole('link',{name:menu,exact:typeof menu==='string'}));
     await expect(page.getByRole('heading',{name:heading,exact:true})).toBeVisible();
   };
   const login=async(page:Page,email:string)=>{
     await page.goto(origin);
     await page.getByLabel('Workspace ID',{exact:true}).fill(company);
-    await page.getByLabel('Email',{exact:true}).fill(email);
+    await page.getByLabel('Email address',{exact:true}).fill(email);
     await page.getByLabel('Password',{exact:true}).fill(password);
     await press(page.getByRole('button',{name:'Sign in',exact:true}));
     await expect(page.getByRole('heading',{name:'Overview',exact:true})).toBeVisible();
@@ -88,7 +90,7 @@ export async function verifyCompanyLaunch(
   try {
     await desktop.goto(origin);
     await expect(desktop.getByRole('heading',{name:'Welcome back'})).toBeVisible();
-    await expect(desktop.locator('[data-slot="card"] input').first()).toBeVisible();
+    await expect(desktop.getByLabel('Workspace ID',{exact:true})).toBeVisible();
     await shot(desktop,'desktop-normal-entry');
 
     await hr.goto(origin);
@@ -118,7 +120,7 @@ export async function verifyCompanyLaunch(
     await expect(hr.getByRole('main').getByRole('alert')).toContainText('Use the email address you published with');
     await hr.getByLabel('Email',{exact:true}).fill(hrEmail);
     await press(create);
-    await expect(hr.getByText('Start your first review cycle',{exact:true})).toBeVisible();
+    await expect(hr.getByRole('button',{name:'Set up a cycle'})).toBeVisible();
     await expect(hr.getByRole('heading',{name:'Overview',exact:true})).toBeFocused();
     const before=await snapshot(hr);
     assert.equal(before.me.role,'hr_admin');
@@ -136,8 +138,8 @@ export async function verifyCompanyLaunch(
       await expect(dialog.getByLabel('Work email')).toBeFocused();
       await dialog.getByLabel('Full name').fill(name);
       await dialog.getByLabel('Work email').fill(email);
-      await dialog.getByLabel('Role',{exact:true}).selectOption(role);
-      if (managerName) await dialog.getByLabel('Manager',{exact:true}).selectOption({label:managerName});
+      await choose(dialog,'Role',role==='manager'?'Manager':'Employee');
+      if (managerName) await choose(dialog,'Manager',managerName);
       if(role==='employee') await shot(hr,'phone-add-employee');
       await press(dialog.getByRole('button',{name:'Add person',exact:true}));
       await expect(dialog).toBeHidden();
@@ -158,11 +160,10 @@ export async function verifyCompanyLaunch(
     for (const name of [manager,employee]) {
       const [invitation]=await Promise.all([
         authResponse(hr,'invite'),
-        press(hr.getByRole('button',{name:'Invite '+name})),
+        chooseAction(hr,'Actions for '+name,'Send invitation'),
       ]);
       assert.equal(invitation.status(),200);
-      await expect(hr.getByRole('dialog',{name:'Invitation queued'})).toContainText('Only the addressed recipient');
-      await hr.keyboard.press('Escape');
+      await expect(hr.getByText(`Invitation to ${name} is on its way`)).toBeVisible();
     }
     await aws.tick(origin);
     const employeeInvite=aws.link(employeeEmail,'Your Neander Performance Reviews invitation');
@@ -172,16 +173,17 @@ export async function verifyCompanyLaunch(
     await aws.tick(origin);
     assert.equal(aws.inbox.filter(mail=>mail.Content.Simple.Subject.Data==='Your Neander Performance Reviews invitation').length,accepted);
 
-    await view(hr,'Cycles','Review cycles');
+    await view(hr,'Question library','Question library');
     for(const type of kinds){
       await press(hr.getByRole('button',{name:'New template'}));
       const template=hr.getByRole('dialog',{name:'Create a template'});
       await template.getByLabel('Template name').fill('Pine '+type);
-      await template.getByLabel('Review type').selectOption(type);
+      await choose(template,'Review type',typeNames[type]);
       await template.getByLabel('Question 1 text').fill(question);
       await press(template.getByRole('button',{name:'Save template version'}));
       await expect(template).toBeHidden();
     }
+    await view(hr,'Cycles','Review cycles');
     await press(hr.getByRole('button',{name:'Create cycle',exact:true}));
     const cycleForm=hr.getByRole('dialog',{name:'Create a review cycle'});
     await cycleForm.getByLabel('Cycle name').fill(cycle);
@@ -194,7 +196,7 @@ export async function verifyCompanyLaunch(
     for (const type of kinds) await cycleForm.getByRole('checkbox',{name:`Pine ${type} · ${type} · v1`}).check();
     await press(cycleForm.getByRole('button',{name:'Create cycle',exact:true}));
     await expect(cycleForm).toBeHidden();
-    await expect(hr.locator('[data-slot=card-title]').getByText(cycle,{exact:true})).toBeVisible();
+    await expect(recordRow(hr,cycle)).toBeVisible();
     await aws.tick(origin);
 
     async function accept(page:Page,link:string,email:string,role:string) {
@@ -235,7 +237,7 @@ export async function verifyCompanyLaunch(
     await expect(desktop.getByRole('main').getByRole('alert')).toContainText('expired or was already used');
 
     await view(recipient,/My reviews/,'Reviews');
-    const self=recipient.getByRole('button',{name:/Your self reflection.*First Pine Workshop review/});
+    const self=recordRow(recipient,/Your self reflection.*First Pine Workshop review/);
     await press(self);
     const selfForm=recipient.getByRole('dialog',{name:'Your self reflection'});
     await expect(selfForm.getByRole('textbox')).toBeFocused();
@@ -253,16 +255,17 @@ export async function verifyCompanyLaunch(
     await expect(selfForm).toBeHidden();
 
     await view(colleague,/My reviews/,'Reviews');
-    await press(colleague.getByRole('button',{name:/Avery Pines.*manager/}));
-    const managerForm=colleague.getByRole('dialog',{name:/manager review/});
+    await press(recordRow(colleague,/Avery Pines/).first());
+    const managerForm=colleague.getByRole('dialog',{name:/Manager review/});
     await managerForm.getByRole('textbox').fill('Avery made the first handoff clear and easy to repeat.');
     await press(managerForm.getByRole('button',{name:'Submit review'}));
     await expect(managerForm).toBeHidden();
     await colleague.reload();
-    await expect(colleague.getByRole('button',{name:/Avery Pines.*manager/})).toContainText('Submitted');
+    await expect(colleague.getByRole('row',{name:/Avery Pines.*Submitted/})).toBeVisible();
 
     await view(colleague,'Cycles','Review cycles');
-    await press(colleague.getByRole('button',{name:`Write summary — ${employee}, ${cycle}`}));
+    await press(recordRow(colleague,cycle));
+    await chooseAction(colleague,`Actions for ${employee} — ${cycle}`,'Write summary');
     const summaryEditor=colleague.getByRole('dialog',{name:`Summary · ${employee}`});
     await summaryEditor.getByLabel('Manager summary').fill(summary);
     await press(summaryEditor.getByRole('button',{name:'Save summary'}));
@@ -270,24 +273,27 @@ export async function verifyCompanyLaunch(
     assert.ok(!JSON.stringify(await snapshot(recipient)).includes(summary));
 
     // Advance the fictional release phase through the ordinary HR settings.
-    await press(hr.getByRole('button',{name:`Settings — ${cycle}`}));
+    await press(recordRow(hr,cycle));
+    await chooseAction(hr,`More actions — ${cycle}`,'Cycle settings');
     const settings=hr.getByRole('dialog',{name:'Cycle settings'});
     await setDates(settings,[-90,-60,-40,-20]);
     await press(settings.getByRole('button',{name:'Save cycle settings'}));
     await expect(settings).toBeHidden();
-    await press(hr.getByRole('button',{name:`Release v1 — ${employee}, ${cycle}`}));
+    await chooseAction(hr,`Actions for ${employee} — ${cycle}`,'Release results');
     const release=hr.getByRole('dialog',{name:'Release results'});
-    await press(release.getByRole('button',{name:'Release packet'}));
+    await press(release.getByRole('button',{name:'Release results'}));
     await expect(release).toBeHidden();
     await aws.tick(origin);
     const resultLink=aws.link(employeeEmail,'Your review results are available');
     await recipient.goto(resultLink);
     await expect(recipient.getByText(summary)).toBeVisible();
-    await press(recipient.getByRole('button',{name:'Acknowledge this version'}));
-    await expect(recipient.getByText('Acknowledged',{exact:true})).toBeVisible();
+    const acknowledge=recipient.getByRole('button',{name:'Acknowledge results'});
+    await press(acknowledge);
+    await expect(acknowledge).toBeHidden();
     await phone(recipient);
     await shot(recipient,'phone-first-result');
 
+    await recipient.keyboard.press('Escape');
     await view(recipient,'Advice','Private advice');
     await press(recipient.getByRole('button',{name:'New request'}));
     const advice=recipient.getByRole('dialog',{name:'Ask for private advice'});
@@ -298,10 +304,11 @@ export async function verifyCompanyLaunch(
     assert.ok(!JSON.stringify(await snapshot(hr)).includes(adviceText));
     assert.ok((await snapshot(colleague)).advice.some((request:{question:string})=>request.question===adviceText));
 
+    await hr.keyboard.press('Escape');
     await view(hr,'People','People');
-    await press(hr.getByRole('button',{name:`Edit ${employee}`}));
+    await chooseAction(hr,`Actions for ${employee}`,'Edit');
     const edit=hr.getByRole('dialog',{name:`Edit ${employee}`});
-    await edit.getByLabel('Manager',{exact:true}).selectOption({label:'No manager'});
+    await choose(edit,'Manager','No manager');
     await press(edit.getByRole('button',{name:'Save person'}));
     await expect(edit).toBeHidden();
     assert.ok(!(await snapshot(colleague)).packets.some((packet:{subjectId:string})=>packet.subjectId===record.id));
@@ -309,7 +316,7 @@ export async function verifyCompanyLaunch(
     await login(recipient,employeeEmail);
     await recipient.goto(resultLink);
     await expect(recipient.getByText(summary)).toBeVisible();
-    await expect(recipient.getByText('Acknowledged',{exact:true})).toBeVisible();
+    await expect(recipient.getByRole('button',{name:'Acknowledge results'})).toBeHidden();
     await shot(recipient,'phone-result-after-restart');
 
     const updateDirectory=async(data:Record<string,unknown>)=>{
