@@ -5,7 +5,6 @@ import { expect, type Browser, type Locator, type Page } from '@playwright/test'
 import { choose, chooseAction, recordRow } from './verify-workspace-interactions';
 import { type startAuthFixture, type startAwsFixture } from './service-fixtures';
 
-const company = 'pine-workshop';
 const companyName = 'Pine Workshop';
 const manager = 'Morgan Pine';
 const employee = 'Avery Pines';
@@ -51,7 +50,6 @@ export async function verifyCompanyLaunch(
   };
   const login=async(page:Page,email:string)=>{
     await page.goto(origin);
-    await page.getByLabel('Workspace ID',{exact:true}).fill(company);
     await page.getByLabel('Email address',{exact:true}).fill(email);
     await page.getByLabel('Password',{exact:true}).fill(password);
     await press(page.getByRole('button',{name:'Sign in',exact:true}));
@@ -73,7 +71,7 @@ export async function verifyCompanyLaunch(
   const requestReset=async()=>{
     const before=resetMailCount();
     const recovery=await desktop.request.post(origin+'/api/auth/recover',{
-      headers:authHeaders,data:{company,email:employeeEmail},
+      headers:authHeaders,data:{email:employeeEmail},
     });
     assert.equal(recovery.status(),200);
     await aws.tick(origin);
@@ -90,35 +88,34 @@ export async function verifyCompanyLaunch(
   try {
     await desktop.goto(origin);
     await expect(desktop.getByRole('heading',{name:'Welcome back'})).toBeVisible();
-    await expect(desktop.getByLabel('Workspace ID',{exact:true})).toBeVisible();
     await shot(desktop,'desktop-normal-entry');
 
     await hr.goto(origin);
-    await press(hr.getByRole('button',{name:'Set up a new workspace'}));
-    const heading=hr.getByRole('heading',{name:'Set up a workspace'});
+    await press(hr.getByRole('button',{name:'Create an account'}));
+    const heading=hr.getByRole('heading',{name:'Create your workspace'});
     await expect(heading).toBeFocused();
     await hr.keyboard.press('Tab');
-    await expect(hr.getByLabel('Email',{exact:true})).toBeFocused();
+    await expect(hr.getByLabel('Email address',{exact:true})).toBeFocused();
     await phone(hr);
     await shot(hr,'phone-setup');
-    await hr.getByLabel('Email',{exact:true}).fill('other@pine.test');
-    const send=hr.getByRole('button',{name:'Send sign-in link'});
+    await hr.getByLabel('Email address',{exact:true}).fill('other@pine.test');
+    const send=hr.getByRole('button',{name:'Send verification email'});
     await press(send);
-    await expect(hr.getByRole('status')).toContainText('receive a sign-in link');
+    await expect(hr.getByRole('status')).toContainText('verification link is on its way');
     assert.equal(await auth.publisherCode('other@pine.test'),undefined);
-    await hr.getByLabel('Email',{exact:true}).fill(hrEmail);
+    await hr.getByLabel('Email address',{exact:true}).fill(hrEmail);
     await press(send);
-    await expect(hr.getByRole('status')).toContainText('receive a sign-in link');
+    await expect(hr.getByRole('status')).toContainText('verification link is on its way');
     const code=await auth.publisherCode(hrEmail);
     assert.ok(code);
     await hr.goto(origin+'/login?oobCode='+encodeURIComponent(code));
-    for (const [field,value] of [['Workspace ID',company],['Email','other@pine.test'],['Company name',companyName],['Your name',hrName],['Password',password]]) {
+    for (const [field,value] of [['Email address','other@pine.test'],['Company name',companyName],['Your name',hrName],['Password',password]]) {
       await hr.getByLabel(field,{exact:true}).fill(value);
     }
-    const create=hr.getByRole('button',{name:'Create your workspace',exact:true});
+    const create=hr.getByRole('button',{name:'Create workspace',exact:true});
     await press(create);
     await expect(hr.getByRole('main').getByRole('alert')).toContainText('Use the email address you published with');
-    await hr.getByLabel('Email',{exact:true}).fill(hrEmail);
+    await hr.getByLabel('Email address',{exact:true}).fill(hrEmail);
     await press(create);
     await expect(hr.getByRole('button',{name:'Set up a cycle'})).toBeVisible();
     await expect(hr.getByRole('heading',{name:'Overview',exact:true})).toBeFocused();
@@ -201,13 +198,13 @@ export async function verifyCompanyLaunch(
 
     async function accept(page:Page,link:string,email:string,role:string) {
       await page.goto(link);
-      await expect(page.getByRole('heading',{name:'Set a password'})).toBeFocused();
+      await expect(page.getByRole('heading',{name:'Join your workspace'})).toBeFocused();
       await phone(page);
       if(role==='employee') await shot(page,'phone-invitation-entry');
       await page.keyboard.press('Tab');
-      await expect(page.getByLabel('Password')).toBeFocused();
-      await page.getByLabel('Password').fill(password);
-      await press(page.getByRole('button',{name:'Set a password',exact:true}));
+      await expect(page.getByLabel('Password',{exact:true})).toBeFocused();
+      await page.getByLabel('Password',{exact:true}).fill(password);
+      await press(page.getByRole('button',{name:'Join workspace',exact:true}));
       await expect(page.getByRole('heading',{name:'Overview',exact:true})).toBeVisible();
       assert.equal((await snapshot(page)).me.role,role);
       assert.equal((await snapshot(page)).me.email,email);
@@ -221,7 +218,7 @@ export async function verifyCompanyLaunch(
     assert.equal((await revoked.json()).error,'TOKEN_INVALID_OR_EXPIRED');
     const signedIn=await fetch(origin+'/api/auth/login',{
       method:'POST',headers:{...authHeaders,'Content-Type':'application/json'},
-      body:JSON.stringify({company,email:employeeEmail,password}),
+      body:JSON.stringify({email:employeeEmail,password}),
     });
     assert.equal(signedIn.status,200,'The password installed by the invitation still works');
     const assignmentIds = new Set((await snapshot(recipient)).assignments.map((assignment:{id:string})=>assignment.id));
@@ -232,8 +229,8 @@ export async function verifyCompanyLaunch(
       assert.ok(assignmentIds.has(taskLink.searchParams.get('review')));
     }
     await desktop.goto(employeeInvite);
-    await desktop.getByLabel('Password').fill(password);
-    await press(desktop.getByRole('button',{name:'Set a password',exact:true}));
+    await desktop.getByLabel('Password',{exact:true}).fill(password);
+    await press(desktop.getByRole('button',{name:'Join workspace',exact:true}));
     await expect(desktop.getByRole('main').getByRole('alert')).toContainText('expired or was already used');
 
     await view(recipient,/My reviews/,'Reviews');
@@ -366,20 +363,20 @@ export async function verifyCompanyLaunch(
     await login(recipient,employeeEmail);
     const {link:resetLink}=await requestReset();
     await desktop.goto(resetLink);
-    await desktop.getByLabel('Password').fill(password+'-reset');
+    await desktop.getByLabel('Password',{exact:true}).fill(password+'-reset');
     const [redeemed]=await Promise.all([
       authResponse(desktop,'redeem'),
-      press(desktop.getByRole('button',{name:'Set a password',exact:true})),
+      press(desktop.getByRole('button',{name:'Save password',exact:true})),
     ]);
     assert.equal(redeemed.status(),200);
     await expect(desktop.getByRole('heading',{name:'Overview',exact:true})).toBeVisible();
     assert.equal((await snapshot(desktop)).me.role,'manager');
     assert.equal((await recipient.request.get(origin+'/api/workspace')).status(),401);
     await recipient.goto(resetLink);
-    await recipient.getByLabel('Password').fill(password);
+    await recipient.getByLabel('Password',{exact:true}).fill(password);
     const [replayed]=await Promise.all([
       authResponse(recipient,'redeem'),
-      press(recipient.getByRole('button',{name:'Set a password',exact:true})),
+      press(recipient.getByRole('button',{name:'Save password',exact:true})),
     ]);
     assert.equal(replayed.status(),400);
     assert.equal((await replayed.json()).error,'TOKEN_INVALID_OR_EXPIRED');

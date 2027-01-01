@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Pool } from 'pg';
 import { chromium, expect, type APIResponse } from '@playwright/test';
-import { seedTemplate, DEMO_COMPANY } from './seed-template';
+import { seedTemplate } from './seed-template';
 import { verifyWorkspaceInteractions } from './verify-workspace-interactions';
 import { verifyFollowUp } from './verify-follow-up';
 import { startAuthFixture, startAwsFixture } from './service-fixtures';
@@ -77,7 +77,6 @@ async function main() {
     page.setDefaultTimeout(15000);
     await page.goto(`${origin.origin}/login`);
     await expect(page).toHaveTitle(/Performance Reviews/);
-    await page.getByLabel('Workspace ID').fill(DEMO_COMPANY);
     await page.getByLabel('Email address', { exact: true }).fill('hr@reflect.test');
     await page.getByLabel('Password', { exact: true }).fill(password);
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -114,7 +113,7 @@ async function main() {
     assert.equal(anonymous.status, 401);
     for (const [email, role] of [['manager@reflect.test', 'manager'], ['alex@reflect.test', 'employee']]) {
       const isolated = await browser.newContext();
-      const login: APIResponse = await isolated.request.post(`${origin.origin}/api/auth/login`, { headers: { origin: origin.origin, 'X-Lattice-Request': '1' }, data: { company: DEMO_COMPANY, email, password } });
+      const login: APIResponse = await isolated.request.post(`${origin.origin}/api/auth/login`, { headers: { origin: origin.origin, 'X-Lattice-Request': '1' }, data: { email, password } });
       assert.equal(login.status(), 200, await login.text());
       const data = await (await isolated.request.get(`${origin.origin}/api/workspace`)).json();
       assert.equal(data.me.role, role);

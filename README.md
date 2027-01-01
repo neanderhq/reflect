@@ -54,7 +54,7 @@ Local Compose is separate from the production recipe. Stop only this project's d
 
 Neander provisions the native bindings. Neander Performance Reviews uses its managed identity tenant, transactional SES sender and the declared outbox function. Missing delivery bindings remain visible in the outbox. No separate cloud credentials or scheduler setup are required from the project owner. See [operations and recovery](docs/handover.md).
 
-To start your workspace, publish in Neander, open Neander Performance Reviews and choose **Set up a new workspace**. Enter the email you used to publish, then open the sign-in link to create the first HR administrator.
+To start your workspace, publish in Neander, open Neander Performance Reviews and choose **Create an account**. Enter the email you used to publish, then open the verification link to create the first HR administrator.
 
 ## Verify changes
 

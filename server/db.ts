@@ -71,11 +71,6 @@ export async function transaction<T>(companyId: string, fn:(state:State, db:Data
   });
 }
 export async function readActor(actor: Actor) { return transaction(actor.companyId, s=>{ const person=s.people.find(p=>p.id===actor.personId && p.active); requireThat(person,'SESSION_REVOKED',401); return {state:s,person}; }); }
-export async function uniqueEmail(db: Database, companyId:string, address:string) {
-  const [row] = await db.select({person:schema.people.data}).from(schema.people)
-    .where(and(eq(schema.people.companyId,companyId),sql`${schema.people.data}->>'email' = ${address}`)).limit(1);
-  return row?.person;
-}
 export async function personById(db: Database, companyId:string, personId:string) {
   const [row] = await db.select({person:schema.people.data}).from(schema.people)
     .where(and(eq(schema.people.companyId,companyId),eq(schema.people.id,personId)));

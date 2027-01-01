@@ -1,9 +1,7 @@
 import { expect, type Browser, type Locator, type Page } from '@playwright/test';
-import { DEMO_COMPANY } from './seed-template';
 
 export async function signIn(page: Page, origin: string, email: string, password: string) {
   await page.goto(origin + '/login');
-  await page.getByLabel('Workspace ID').fill(DEMO_COMPANY);
   await page.getByLabel('Email address', { exact: true }).fill(email);
   await page.getByLabel('Password', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();

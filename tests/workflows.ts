@@ -55,7 +55,7 @@ async function main(){
  const fetchBefore=globalThis.fetch;globalThis.fetch=async()=>{throw new Error('External network forbidden in workflow tests');};
  const dateNow=Date.now;let clock=dateNow();Date.now=()=>clock;
  process.env.APP_ENV='synthetic';process.env.APP_ORIGIN='http://127.0.0.1:3000';process.env.AUTH_TOKEN_KEY='synthetic-token-key-for-tests-32-chars';process.env.SCHEDULER_SECRET='synthetic-scheduler-for-tests-32-chars';delete process.env.NEANDER_EMAIL_FROM;delete process.env.AWS_SES_CONFIGURATION_SET;
- const password='Synthetic-test-password!';const company='workflow-company',other='workflow-isolation';
+ const password='Synthetic-test-password!';let company='';const other='workflow-isolation';
  const at=(offset:number)=>new Date(clock+offset*86400000).toISOString();
  const command=<T=unknown>(actor:Actor,name:string,input:Record<string,unknown>={})=>operation(actor,name,input) as Promise<T>;
  const state=()=>loadState(db as unknown as Database,company);
@@ -64,19 +64,31 @@ async function main(){
  const snapshot=(cookie:string)=>getWorkspace(req('/api/workspace',cookie)).then(async r=>{assert.equal(r.status,200);return r.json();});
  try{
  await migrate(db,{migrationsFolder:'drizzle'});
- const hrCookie=await setup({code:'fictional-publisher-link',company,companyName:'Workflow company',email:'hr@workflow.test',name:'HR Owner',password});
- const hr=await actorFromToken(hrCookie);
- await fail(()=>setup({code:'fictional-publisher-link',company:other,companyName:'Isolation company',email:'hr@isolation.test',name:'Isolation HR',password}),'WORKSPACE_EXISTS');
+ const hrCookie=await setup({code:'fictional-publisher-link',companyName:'Workflow company',email:'hr@workflow.test',name:'HR Owner',password});
+ const hr=await actorFromToken(hrCookie);company=hr.companyId;
+ await fail(()=>setup({code:'fictional-publisher-link',companyName:'Isolation company',email:'hr@isolation.test',name:'Isolation HR',password}),'WORKSPACE_EXISTS');
  const foreignPerson={id:'existing-isolated-hr',name:'Isolation HR',email:'hr@isolation.test',team:'People',title:'HR Administrator',managerId:null,role:'hr_admin' as const,active:true,passwordHash:await passwordHash(password),authVersion:0};
  await db.insert(schema.companies).values({id:other,name:'Isolation company'});
  await db.insert(schema.people).values({companyId:other,id:foreignPerson.id,data:foreignPerson});
- const otherCookie=await login({company:other,email:foreignPerson.email,password});
+ const otherCookie=await login({email:foreignPerson.email,password});
  const foreign=await actorFromToken(otherCookie);
  const [migrated]=await db.select().from(schema.people).where(eq(schema.people.companyId,other));
  assert.ok(migrated.data.managedUid);
  assert.equal(migrated.data.managedUid,nativeAccounts.get(foreignPerson.email)?.uid);
  assert.equal(migrated.data.passwordHash,'');
  assert.equal(foreign.version,foreignPerson.authVersion+1);
+ const shared={...foreignPerson,id:'same-person-elsewhere'};
+ await db.insert(schema.companies).values({id:'second-workspace',name:'Second company'});
+ await db.insert(schema.people).values({companyId:'second-workspace',id:shared.id,data:shared});
+ await assert.rejects(()=>login({email:shared.email,password:'Not-the-right-password'}),(e:unknown)=>e instanceof AppError&&e.code==='INVALID_CREDENTIALS'&&e.details===undefined);
+ await assert.rejects(()=>login({email:shared.email,password}),(e:unknown)=>{
+  assert.ok(e instanceof AppError&&e.code==='CHOOSE_WORKSPACE');
+  assert.deepEqual(e.details,[{id:other,name:'Isolation company'},{id:'second-workspace',name:'Second company'}]);return true;});
+ assert.equal((await actorFromToken(await login({company:'second-workspace',email:shared.email,password}))).companyId,'second-workspace');
+ await fail(()=>login({company,email:shared.email,password}),'INVALID_CREDENTIALS');
+ await db.update(schema.people).set({data:{...shared,active:false}}).where(eq(schema.people.id,shared.id));
+ assert.equal((await actorFromToken(await login({email:shared.email,password}))).companyId,other);
+ console.log('PASS: the email finds the workspace, and only a correct password offers a choice between several');
  const csv='email,full_name,team,title,manager_email,role,active\nmanager@workflow.test,Morgan Manager,Product,Lead,,manager,true\nalex@workflow.test,Alex Author,Product,Specialist,manager@workflow.test,employee,true\nblair@workflow.test,Blair Peer,Product,Specialist,manager@workflow.test,employee,true\ncasey@workflow.test,Casey Peer,Product,Specialist,manager@workflow.test,employee,true\ndrew@workflow.test,Drew Peer,Product,Specialist,manager@workflow.test,employee,true';
  let preview=await command<any>(hr,'people.preview',{csv});assert.equal(preview.errors.length,0);
  await command(hr,'people.apply',{csv,directoryVersion:preview.directoryVersion});await fail(async()=>command(hr,'people.apply',{csv,directoryVersion:preview.directoryVersion}),'REVISION_CONFLICT');
@@ -120,7 +132,7 @@ async function main(){
    return token;
  };
  const caseyEmail=person('casey').email;
- const outstandingReset=await recover({company,email:caseyEmail});
+ const outstandingReset=await recover({email:caseyEmail});
  assert.ok(outstandingReset.syntheticLink);
  const outstandingResetHash=digest(new URL(outstandingReset.syntheticLink,'http://local').searchParams.get('token')!);
  const outstandingGrant=()=>db.select({kind:schema.tokens.kind}).from(schema.tokens).where(eq(schema.tokens.hash,outstandingResetHash));
@@ -130,9 +142,9 @@ async function main(){
    await fail(()=>redeem({token,kind:'invite',password}),'TOKEN_INVALID_OR_EXPIRED');
  }
  assert.deepEqual(await outstandingGrant(),[]);
- const caseyLogin=await authRoute(req('/api/auth/login',undefined,{company,email:caseyEmail,password}),{params:Promise.resolve({action:'login'})});
+ const caseyLogin=await authRoute(req('/api/auth/login',undefined,{email:caseyEmail,password}),{params:Promise.resolve({action:'login'})});
  assert.equal(caseyLogin.status,200);
- const freshReset=await recover({company,email:caseyEmail});
+ const freshReset=await recover({email:caseyEmail});
  assert.ok(freshReset.syntheticLink);
  const freshResetToken=new URL(freshReset.syntheticLink,'http://local').searchParams.get('token')!;
  const resetPassword='Synthetic-new-reset-password!';
@@ -149,7 +161,7 @@ async function main(){
  const legacyPerson={...foreignPerson,id:'legacy-reset-overlap',email:'legacy-reset@isolation.test'};
  await db.insert(schema.companies).values({id:legacyCompany,name:'Legacy reset workspace'});
  await db.insert(schema.people).values({companyId:legacyCompany,id:legacyPerson.id,data:legacyPerson});
- const legacyReset=await recover({company:legacyCompany,email:legacyPerson.email});
+ const legacyReset=await recover({email:legacyPerson.email});
  assert.ok(legacyReset.syntheticLink);
  const legacyResetToken=new URL(legacyReset.syntheticLink,'http://local').searchParams.get('token')!;
  const legacyCreateStarted=Promise.withResolvers<void>();
@@ -170,7 +182,7 @@ async function main(){
    if(email===legacyPerson.email&&secret===password)legacyIdentityCreated.resolve();
    return undefined;
  };
- const legacySignIn=(secret:string)=>authRoute(req('/api/auth/login',undefined,{company:legacyCompany,email:legacyPerson.email,password:secret}),{params:Promise.resolve({action:'login'})});
+ const legacySignIn=(secret:string)=>authRoute(req('/api/auth/login',undefined,{email:legacyPerson.email,password:secret}),{params:Promise.resolve({action:'login'})});
  const pendingLegacySignIn=legacySignIn(password);
  let resetDuringSignIn: ReturnType<typeof redeemThroughRoute> | undefined;
  let overlapTimer: ReturnType<typeof setTimeout> | undefined;
@@ -230,15 +242,15 @@ async function main(){
  const drewToken=await activate('drew',await invitePerson('drew'));
  assert.deepEqual(await admissionRow(),saturated);
  const alex=actors.alex,manager=actors.manager;
- await fail(()=>login({company,email:person('alex').email,role:'manager',password}),'INVALID_CREDENTIALS');
- const throttledLogin=async(email:string)=>authRoute(req('/api/auth/login',undefined,{company,email,password:'wrong-password'}),{params:Promise.resolve({action:'login'})});
+ await fail(()=>login({email:person('alex').email,role:'manager',password}),'INVALID_CREDENTIALS');
+ const throttledLogin=async(email:string)=>authRoute(req('/api/auth/login',undefined,{email,password:'wrong-password'}),{params:Promise.resolve({action:'login'})});
  for(let attempt=0;attempt<9;attempt++){const failed=await throttledLogin(person('alex').email);assert.equal(failed.status,401);}
  const limited=await throttledLogin(person('alex').email);assert.equal(limited.status,429);assert.equal((await limited.json()).error,'RATE_LIMITED');
- const response=await authRoute(req('/api/auth/login',undefined,{company,email:person('alex').email,role:'employee',password}),{params:Promise.resolve({action:'login'})});assert.equal(response.status,429);assert.ok((await response.json()).error,'RATE_LIMITED');
- const derived=await authRoute(req('/api/auth/login',undefined,{company,email:person('alex').email,password}),{params:Promise.resolve({action:'login'})});assert.equal(derived.status,429);assert.ok((await derived.json()).error,'RATE_LIMITED');
- const otherLogin=await authRoute(req('/api/auth/login',undefined,{company,email:person('manager').email,password}),{params:Promise.resolve({action:'login'})});assert.equal(otherLogin.status,200);assert.ok(otherLogin.headers.get('set-cookie')?.includes('HttpOnly'));
+ const response=await authRoute(req('/api/auth/login',undefined,{email:person('alex').email,role:'employee',password}),{params:Promise.resolve({action:'login'})});assert.equal(response.status,429);assert.ok((await response.json()).error,'RATE_LIMITED');
+ const derived=await authRoute(req('/api/auth/login',undefined,{email:person('alex').email,password}),{params:Promise.resolve({action:'login'})});assert.equal(derived.status,429);assert.ok((await derived.json()).error,'RATE_LIMITED');
+ const otherLogin=await authRoute(req('/api/auth/login',undefined,{email:person('manager').email,password}),{params:Promise.resolve({action:'login'})});assert.equal(otherLogin.status,200);assert.ok(otherLogin.headers.get('set-cookie')?.includes('HttpOnly'));
  const csrfRejected=await postWorkspace(new NextRequest('http://127.0.0.1:3000/api/workspace',{method:'POST',body:JSON.stringify({command:'reminders'}),headers:{cookie:`lattice_session=${hrCookie}`}}));assert.equal(csrfRejected.status,403);
- const reset=await recover({company,email:person('alex').email});const resetToken=new URL(reset.syntheticLink!,'http://local').searchParams.get('token')!;
+ const reset=await recover({email:person('alex').email});const resetToken=new URL(reset.syntheticLink!,'http://local').searchParams.get('token')!;
  cookies.alex=await redeem({token:resetToken,kind:'reset',password});actors.alex=await actorFromToken(cookies.alex);
  // Leave one unresolved attempt for the one-use assertion after both live redemptions.
  await db.update(schema.throttles).set({count:99}).where(eq(schema.throttles.key,admissionKey));
@@ -254,7 +266,7 @@ async function main(){
    const work={afterContext:{after(){}}} as unknown as WorkStore;
    const request={type:'request'} as RequestStore;
    const response=await workAsyncStorage.run(work,()=>workUnitAsyncStorage.run(request,()=>
-     authRoute(req('/api/auth/recover',undefined,{company,email:'absent@workflow.test'}),{params:Promise.resolve({action:'recover'})}),
+     authRoute(req('/api/auth/recover',undefined,{email:'absent@workflow.test'}),{params:Promise.resolve({action:'recover'})}),
    ));
    assert.equal(response.status,200);
    assert.deepEqual(await response.json(),{ok:true});
@@ -553,7 +565,7 @@ async function main(){
    verificationStarted.resolve();
    return releaseVerification.promise;
  };
- const signIn=()=>authRoute(req('/api/auth/login',undefined,{company,email:casey.email,password:resetPassword}),{params:Promise.resolve({action:'login'})});
+ const signIn=()=>authRoute(req('/api/auth/login',undefined,{email:casey.email,password:resetPassword}),{params:Promise.resolve({action:'login'})});
  const caseySessionCount=()=>db.$count(schema.sessions,and(eq(schema.sessions.companyId,company),eq(schema.sessions.personId,casey.id)));
  const sessionsBeforeSignIn=await caseySessionCount();
  const pendingSignIn=signIn();
