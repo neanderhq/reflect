@@ -2,6 +2,8 @@
 
 import { useId, useState, type FormEvent, type ReactNode } from 'react';
 import { Choice, Field, LongField, PanelFooter, usePanel } from './parts';
+import { CsvField } from './csv-field';
+import { DateField } from './date-field';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -131,11 +133,7 @@ export function ImportPeople({ preview, apply }: {
   const ready = !!result && !result.errors.length;
   return <div className="grid gap-5 text-sm [&>label]:-mb-3">
     <div><Button asChild variant="outline"><a href="/api/people/template">Download CSV template</a></Button></div>
-    <Label htmlFor="csv-file">Choose a CSV file</Label>
-    <Input type="file" accept=".csv,text/csv" id="csv-file" onChange={async event => {
-      const file = event.target.files?.[0];
-      if (file) await state.run(async () => update(await file.text()));
-    }}/>
+    <CsvField label="CSV file" onFile={file => { if (file) void state.run(async () => update(await file.text())); }}/>
     <Label htmlFor="csv-content">CSV content</Label>
     <Textarea id="csv-content" rows={7} value={csv} onChange={event => update(event.target.value)}/>
     <ErrorMessage text={state.error}/>
@@ -186,7 +184,7 @@ export function CycleEditor({ data, save }: { data: ReturnType<typeof workspace>
   }}>
     <Field label="Cycle name" name="name" required/>
     <div className="grid gap-5 sm:grid-cols-2">{(['start', 'nominationDue', 'reviewDue', 'releaseDate'] as const).map((name, index) =>
-      <Field key={name} label={['Start date', 'Nomination deadline', 'Review deadline', 'Release date'][index]} name={name} type="datetime-local" required/>)}</div>
+      <DateField key={name} label={['Start date', 'Nomination deadline', 'Review deadline', 'Release date'][index]} name={name} time={name === 'start' || name === 'releaseDate' ? '09:00' : '17:00'} required/>)}</div>
     <Group name="Participants">
       <label className="check-row font-medium"><input type="checkbox" checked={people.length === active.length} onChange={event => setPeople(event.target.checked ? active.map(person => person.id) : [])}/> Everyone</label>
       {active.map(person => <label className="check-row" key={person.id}>
@@ -215,8 +213,8 @@ export function CycleSettings({ cycle, save }: { cycle: Cycle; save: Save }) {
     }]));
     void state.run(() => save({ policy, ...Object.fromEntries(['start','nominationDue','reviewDue','releaseDate'].map(key=>[key,new Date(String(fields.get(key))).toISOString()])),minGroup:Number(fields.get('minGroup')) }));
   }}>
-    <div className="grid gap-5 sm:grid-cols-2">{(['start','nominationDue','reviewDue','releaseDate'] as const).map((key,index)=><Field key={key} label={['Start date','Nomination deadline','Review deadline','Release date'][index]} name={key} type="datetime-local" required
-      defaultValue={new Date(Date.parse(cycle[key])-new Date(cycle[key]).getTimezoneOffset()*60000).toISOString().slice(0,16)}/>)}</div>
+    <div className="grid gap-5 sm:grid-cols-2">{(['start','nominationDue','reviewDue','releaseDate'] as const).map((key,index)=><DateField key={key} label={['Start date','Nomination deadline','Review deadline','Release date'][index]} name={key} time="09:00" required
+      initial={new Date(Date.parse(cycle[key])-new Date(cycle[key]).getTimezoneOffset()*60000).toISOString().slice(0,16)}/>)}</div>
     <p className="text-sm text-muted-foreground">Dates use your local time zone. Results can be released on or after the release date.</p>
     <Field label="Minimum people for report aggregates (3–100)" name="minGroup" type="number" min={3} max={100} defaultValue={cycle.minGroup||3} required/>
     {reviewTypes.map(type => <Group key={type} name={typeNames[type]}>
@@ -237,7 +235,7 @@ export function ActionEditor({data,action,goal,save}:{data:ReturnType<typeof wor
   <Field label="Action" name="title" required defaultValue={action?.title}/>
   <Choice label="For" name="subjectId" value={subject} onChange={setSubject} options={data.actionChoices.filter(x=>!(action||goal)||x.subjectId===subject).map(x=>[x.subjectId,x.name] as const)}/>
   <Choice key={subject} label="Owner" name="ownerId" initial={action?.ownerId||subject} options={(people?.owners??[]).map(x=>[x.id,x.name] as const)}/>
-  <Field label="Due date" name="due" type="date" required defaultValue={action?.due.slice(0,10)}/>
+  <DateField label="Due date" name="due" required initial={action?.due.slice(0,10)}/>
   <Choice label="Progress" name="progress" initial={action?.progress||'planned'} options={choices(progressNames)}/>
   <LongField label="Notes" name="notes" defaultValue={action?.notes}/>
   <ErrorMessage text={state.error}/><PanelFooter busy={state.pending}><Button disabled={state.pending} type="submit" form={id}>Save action</Button></PanelFooter></form>;

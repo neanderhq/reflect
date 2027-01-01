@@ -188,8 +188,8 @@ export async function verifyCompanyLaunch(
     const cycleForm=hr.getByRole('dialog',{name:'Create a review cycle'});
     await cycleForm.getByLabel('Cycle name').fill(cycle);
     const setDates=async(form:Locator,minutes:number[])=>{
-      for (const [index,name] of ['Start date','Nomination deadline','Review deadline','Release date'].entries())
-        await form.getByLabel(name,{exact:true}).fill(new Date(Date.now()+minutes[index]*60000).toISOString().slice(0,16));
+      for (const [index,name] of ['start','nominationDue','reviewDue','releaseDate'].entries())
+        await form.locator(`input[name=${name}]`).fill(new Date(Date.now()+minutes[index]*60000).toISOString().slice(0,16));
     };
     await setDates(cycleForm,[-10,30,60,120]);
     for (const name of [manager,employee]) await cycleForm.getByRole('checkbox',{name,exact:true}).check();

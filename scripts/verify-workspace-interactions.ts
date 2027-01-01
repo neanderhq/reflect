@@ -96,11 +96,11 @@ export async function verifyWorkspaceInteractions(browser: Browser, origin: stri
     await importButton.focus();
     await hr.keyboard.press('Enter');
     const importDialog = hr.getByRole('dialog', { name: 'Import people' });
-    await expect(importDialog.getByLabel('Choose a CSV file')).toBeFocused();
+    await expect(importDialog.getByRole('button',{name:'Choose a file',exact:true})).toBeFocused();
     await hr.keyboard.press('Shift+Tab');
     await expect(importDialog.getByRole('link', { name: 'Download CSV template' })).toBeFocused();
     await hr.keyboard.press('Tab');
-    await expect(importDialog.getByLabel('Choose a CSV file')).toBeFocused();
+    await expect(importDialog.getByRole('button',{name:'Choose a file',exact:true})).toBeFocused();
     await hr.keyboard.press('Tab');
     await expect(importDialog.getByLabel('CSV content')).toBeFocused();
     await hr.keyboard.press('Escape');
