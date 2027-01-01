@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Pool } from 'pg';
 import { chromium, expect, type APIResponse } from '@playwright/test';
-import { seedTemplate, DEMO_COMPANY } from './seed-template';
+import { seedTemplate } from './seed-template';
 import { verifyWorkspaceInteractions } from './verify-workspace-interactions';
 import { verifyFollowUp } from './verify-follow-up';
 import { startAuthFixture, startAwsFixture } from './service-fixtures';
@@ -77,8 +77,7 @@ async function main() {
     page.setDefaultTimeout(15000);
     await page.goto(`${origin.origin}/login`);
     await expect(page).toHaveTitle(/Performance Reviews/);
-    await page.getByLabel('Workspace ID').fill(DEMO_COMPANY);
-    await page.getByLabel('Email', { exact: true }).fill('hr@reflect.test');
+    await page.getByLabel('Email address', { exact: true }).fill('hr@reflect.test');
     await page.getByLabel('Password', { exact: true }).fill(password);
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
@@ -94,10 +93,10 @@ async function main() {
     assert.equal(before.me.role, 'hr_admin');
     const capture = process.env.REFLECT_CAPTURE_DIRECTORY;
     if (capture) { await mkdir(join(capture, 'screenshots'), { recursive: true }); await page.screenshot({ path: join(capture, 'thumbnail.png') }); }
-    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'People', exact: true }).click();
+    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'People', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'People', exact: true })).toBeVisible();
     if (capture) await page.screenshot({ path: join(capture, 'screenshots/people.png') });
-    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: /^My reviews/ }).click();
+    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: /^My reviews/ }).click();
     await expect(page.getByRole('heading', { name: 'Reviews', exact: true })).toBeVisible();
     if (capture) await page.screenshot({ path: join(capture, 'screenshots/reviews.png') });
     const action = before.actions[0];
@@ -114,7 +113,7 @@ async function main() {
     assert.equal(anonymous.status, 401);
     for (const [email, role] of [['manager@reflect.test', 'manager'], ['alex@reflect.test', 'employee']]) {
       const isolated = await browser.newContext();
-      const login: APIResponse = await isolated.request.post(`${origin.origin}/api/auth/login`, { headers: { origin: origin.origin, 'X-Lattice-Request': '1' }, data: { company: DEMO_COMPANY, email, password } });
+      const login: APIResponse = await isolated.request.post(`${origin.origin}/api/auth/login`, { headers: { origin: origin.origin, 'X-Lattice-Request': '1' }, data: { email, password } });
       assert.equal(login.status(), 200, await login.text());
       const data = await (await isolated.request.get(`${origin.origin}/api/workspace`)).json();
       assert.equal(data.me.role, role);

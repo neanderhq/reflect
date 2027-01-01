@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { and, eq, ne, sql, gt, inArray } from 'drizzle-orm';
-import { getDb, transaction, withCompanyLock, persistState, uniqueEmail, personById, waitForDbReady, Database } from './db';
+import { getDb, transaction, withCompanyLock, persistState, personById, waitForDbReady, Database } from './db';
 import { Actor, AppError, email, id, text, requireThat, emptyState } from './model';
 import { companies, DEMO_COMPANY, notices, people, sessions, tokens } from './schema';
 import { audit, enqueue, newNotice } from './service';
@@ -9,23 +9,40 @@ import { claimIdentity, identities, recoverIdentity } from './native-auth';
 import { enrollPublisher, sendPublisherLink } from './publisher';
 import { appOrigin } from './runtime-config';
 import { digest, verifyPassword, validatePassword, newSession, throttle, throttleRedemption, issueToken, checkSessionInTransaction } from './session';
+// The email address finds the workspace. Only the workspace choice after a correct password sends a company.
+async function memberships(address:string,company:unknown) {
+ const chosen=company===undefined?undefined:id(company);
+ await waitForDbReady();
+ const rows=await getDb().select({companyId:companies.id,name:companies.name,person:people.data}).from(people)
+   .innerJoin(companies,eq(people.companyId,companies.id))
+   .where(and(sql`${people.data}->>'email' = ${address}`,chosen===undefined?undefined:eq(companies.id,chosen)))
+   .orderBy(companies.name,companies.id);
+ return rows.filter(row=>row.person.active);
+}
 export async function login(input:Record<string,unknown>) {
- const address=email(input.email),companyId=id(input.company),role=typeof input.role==='string'&&input.role?input.role:'';
+ const address=email(input.email),role=typeof input.role==='string'&&input.role?input.role:'';
  const password=typeof input.password==='string'&&input.password.length<=256?input.password:'';
- await throttle('login:'+companyId+':'+address);
+ await throttle('login:'+address);
  await throttle('global-login',300);
- const candidate=await uniqueEmail(getDb(),companyId,address);
- requireThat(candidate?.active&&(!role||candidate.role===role)&&password,'INVALID_CREDENTIALS',401);
+ const found=(await memberships(address,input.company)).filter(({person})=>!role||person.role===role);
+ requireThat(found.length&&password,'INVALID_CREDENTIALS',401);
 
- let managedUid: string;
- if (candidate.managedUid) {
-   managedUid=await identities().authenticate(address,password);
-   requireThat(managedUid===candidate.managedUid,'INVALID_CREDENTIALS',401);
- } else {
-   // A legacy sign-in still requires a successful managed credential exchange.
-   requireThat(await verifyPassword(password,candidate.passwordHash),'INVALID_CREDENTIALS',401);
-   managedUid=await claimIdentity(address,password);
+ const legacy=found.some(({person})=>!person.managedUid);
+ const uid=found.some(({person})=>person.managedUid)
+   ?await identities().authenticate(address,password).catch(error=>{
+     if(legacy&&error instanceof AppError&&error.code==='INVALID_CREDENTIALS')return undefined;
+     throw error;
+   }):undefined;
+ const proven: typeof found=[];
+ for(const row of found) {
+   const {managedUid,passwordHash}=row.person;
+   if(managedUid?managedUid===uid:await verifyPassword(password,passwordHash))proven.push(row);
  }
+ requireThat(proven.length,'INVALID_CREDENTIALS',401);
+ if(proven.length>1)throw new AppError('CHOOSE_WORKSPACE',409,proven.map(row=>({id:row.companyId,name:row.name})));
+ const [{companyId,person:candidate}]=proven;
+ // A legacy sign-in still requires a successful managed credential exchange.
+ const managedUid=candidate.managedUid??await claimIdentity(address,password);
 
  return withCompanyLock(companyId,async db=>{
    const person=await personById(db,companyId,candidate.id);
@@ -45,6 +62,10 @@ async function requireNewCompany(db:Database) {
  const existing=await db.select({id:companies.id}).from(companies).where(ne(companies.id,DEMO_COMPANY)).limit(1);
  requireThat(!existing.length,'WORKSPACE_EXISTS',409);
 }
+export async function setupIsOpen() {
+ await waitForDbReady();
+ return !(await getDb().select({id:companies.id}).from(companies).where(ne(companies.id,DEMO_COMPANY)).limit(1)).length;
+}
 export async function setupLink(input:Record<string,unknown>) {
  const address=email(input.email);
  await throttle('setup-link:'+address,5);
@@ -56,9 +77,8 @@ export async function setupLink(input:Record<string,unknown>) {
  return {ok:true};
 }
 export async function setup(input:Record<string,unknown>) {
- const companyId=id(input.company),name=text(input.companyName,120),address=email(input.email),fullName=text(input.name,120);
+ const companyId=randomUUID(),name=text(input.companyName,120),address=email(input.email),fullName=text(input.name,120);
  requireThat(name&&fullName);
- requireThat(companyId!==DEMO_COMPANY,'WORKSPACE_ID_RESERVED',400);
  const code=text(input.code,2048);
  requireThat(code,'PUBLISHER_LINK_INVALID',401);
  await throttle('setup:'+address,8);
@@ -83,22 +103,22 @@ export async function invite(actor:Actor,input:Record<string,unknown>) {
  return transaction(actor.companyId,async(s,db)=>{await checkSessionInTransaction(actor,db,s);const p=member(s,actor.personId);hr(p);const person=s.people.find(x=>x.id===input.personId&&x.active);requireThat(person,'NOT_FOUND',404);requireThat(!person.managedUid&&!person.passwordHash,'ALREADY_ACTIVATED',409);const issued=await issueToken(db,actor.companyId,person,'invite');enqueue(s,person.id,'invite',issued.hash,'/login');audit(s,p,'invite.created',person.id);return {ok:true,...(process.env.APP_ENV==='synthetic'&&process.env.NODE_ENV!=='production'&&!process.env.DATABASE_URL&&person.email.endsWith('.test')?{syntheticLink:`/login?token=${issued.value}&kind=invite`}:{})};});
 }
 export async function recover(input:Record<string,unknown>) {
- const address=email(input.email),companyId=id(input.company);await throttle('recover:'+companyId+':'+address,4);await throttle('global-recover',100);
- const candidate=await uniqueEmail(getDb(),companyId,address);
- if(!candidate?.active)return {ok:true};
- try {
-   return await withCompanyLock(companyId,async db=>{
-     const person=await personById(db,companyId,candidate.id);
-     if(!person?.active||person.id!==candidate.id||person.email!==address)return {ok:true};
+ const address=email(input.email);await throttle('recover:'+address,4);await throttle('global-recover',100);
+ let syntheticLink: string|undefined;
+ for(const {companyId,person:{id:personId}} of await memberships(address,input.company)) try {
+   await withCompanyLock(companyId,async db=>{
+     const person=await personById(db,companyId,personId);
+     if(!person?.active||person.email!==address)return;
      const issued=await issueToken(db,companyId,person,'reset');
      const notice=newNotice(person.id,'reset',issued.hash,'/login');
      await db.insert(notices).values({companyId,id:notice.id,data:notice});
-     return {ok:true,...(process.env.APP_ENV==='synthetic'&&process.env.NODE_ENV!=='production'&&!process.env.DATABASE_URL&&address.endsWith('.test')?{syntheticLink:`/login?token=${issued.value}&kind=reset`}:{})};
+     if(process.env.APP_ENV==='synthetic'&&process.env.NODE_ENV!=='production'&&!process.env.DATABASE_URL&&address.endsWith('.test'))
+       syntheticLink=`/login?token=${issued.value}&kind=reset`;
    });
  } catch(e) {
-   if(e instanceof AppError&&e.code==='NOT_FOUND')return {ok:true};
-   throw e;
+   if(!(e instanceof AppError&&e.code==='NOT_FOUND'))throw e;
  }
+ return {ok:true,...(syntheticLink?{syntheticLink}:{})};
 }
 export async function redeem(input:Record<string,unknown>) {
  const value=text(input.token,100),kind=text(input.kind,20);requireThat(kind==='invite'||kind==='reset');

@@ -44,7 +44,7 @@ function pass(step:number,message:string){passed.add(step);console.log(`PASS: ${
 
 async function inviteAndRedeem(hrCookie:string,caseyId:string){
  const inviteResponse=await request('/api/auth/invite',hrCookie,{personId:caseyId});const invite=await inviteResponse.json() as {syntheticLink?:string};assert.equal(inviteResponse.status,200);assert.ok(invite.syntheticLink,'Synthetic invitation link missing');
- const page=await launch();try{await page.goto(`${origin}${invite.syntheticLink}`);await waitForText(page,'Set a password');await setValue(page,"document.getElementById('password')",password);await clickButton(page,"document.querySelector('form button[type=submit]')");await waitForWorkspace(page);const identity=await page.evaluate<string>(`fetch('/api/workspace').then(r=>r.json()).then(data=>data.me.email)`);assert.equal(identity,'casey@lattice.test');}finally{await page.close();}
+ const page=await launch();try{await page.goto(`${origin}${invite.syntheticLink}`);await waitForText(page,'Join your workspace');await setValue(page,"document.getElementById('password')",password);await clickButton(page,"document.querySelector('form button[type=submit]')");await waitForWorkspace(page);const identity=await page.evaluate<string>(`fetch('/api/workspace').then(r=>r.json()).then(data=>data.me.email)`);assert.equal(identity,'casey@lattice.test');}finally{await page.close();}
  return invite.syntheticLink;
 }
 

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { PanelFooter } from './parts';
 import type { closeoutRows } from '@/server/closeout';
 
 type Row = ReturnType<typeof closeoutRows>[number];
@@ -87,7 +88,7 @@ export function CycleCloseout({ load, release }: {
       await release(ready.map(({ subjectId, token }) => ({ subjectId, token })), confirmPeerOmission);
       setSelected([]);
       setConfirm(false);
-      setNotice(`Released ${ready.length} ${ready.length === 1 ? 'packet' : 'packets'}. The cycle stays open.`);
+      setNotice(`Released ${ready.length} ${ready.length === 1 ? 'result' : 'results'}. The cycle stays open.`);
       try {
         setQueue(await load());
       } catch {
@@ -98,7 +99,7 @@ export function CycleCloseout({ load, release }: {
       setConfirm(false);
       setNeedsRefresh(true);
       setError(cause instanceof Error && cause.message === 'CLOSEOUT_CHANGED'
-        ? 'The queue changed. No packets were released in this batch. Refresh the queue before trying again.'
+        ? 'The queue changed. No results were released in this batch. Refresh the queue before trying again.'
         : 'Release could not be confirmed. Refresh the queue to check the current status.');
     } finally {
       setBusy(false);
@@ -121,10 +122,10 @@ export function CycleCloseout({ load, release }: {
         <label className="flex items-center gap-2"><input type="checkbox" checked={confirmPeerOmission}
           onChange={event=>setConfirmPeerOmission(event.target.checked)}/> Omit nominated peer feedback from this release</label>
       </div>}
-      <div className="flex flex-wrap gap-2">
+      <PanelFooter cancel={false}>
         <Button variant="outline" disabled={busy} onClick={() => { focusReview.current = true; setConfirm(false); }}>Back to queue</Button>
         <Button disabled={busy || (hasPeerOmissions && !confirmPeerOmission)} onClick={publish}>{busy ? 'Releasing…' : 'Confirm release'}</Button>
-      </div>
+      </PanelFooter>
     </div> : <>
       {rows && <ul className="divide-y border-y" aria-label="Participant readiness">
         {[...rows].sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status)).map(row => (
@@ -143,12 +144,12 @@ export function CycleCloseout({ load, release }: {
           </li>
         ))}
       </ul>}
-      <div className="flex flex-wrap gap-2">
+      <PanelFooter cancel={false}>
         <Button variant="outline" disabled={busy} onClick={refreshQueue}>Refresh queue</Button>
         {rows?.some(row => row.status === 'ready') && <Button ref={review} disabled={busy || needsRefresh || !ready.length}
           onClick={() => { setNotice(''); setConfirmPeerOmission(false); setConfirm(true); }}>Review release ({ready.length})</Button>}
-      </div>
-      {selected.length === 100 && <p className="text-sm text-muted-foreground">Release up to 100 packets per batch.</p>}
+      </PanelFooter>
+      {selected.length === 100 && <p className="text-sm text-muted-foreground">Release up to 100 results at a time.</p>}
     </>}
   </div>;
 }

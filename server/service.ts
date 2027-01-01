@@ -137,7 +137,7 @@ function publishPacket(state: State, actor: Person, cycle: Cycle, summary: Summa
    calibrationReason,...(omitPeerFeedback?{peerFeedbackOmitted:true}:{}),
    feedback:feedbackForRelease(state,cycle,subjectId).filter(item=>!omitPeerFeedback||item.type!=='peer')};
  state.packets.push(packet);
- enqueue(state,subjectId,'release',`release:${packet.id}`,'/?view=history');
+ enqueue(state,subjectId,'release',`release:${packet.id}`,`/?view=history&packet=${packet.id}`);
  audit(state,actor,'packet.released',packet.id);
  return packet;
 }

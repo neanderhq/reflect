@@ -1,5 +1,6 @@
 "use client"
 
+import { TableScroll } from "../../app/house/table-scroll";
 import * as React from "react"
 import { cn } from "../../lib/utils"
 
@@ -13,8 +14,7 @@ function Table({
     {scrollLabel && <p className="px-4 py-2 text-xs text-muted-foreground md:hidden">
       Scroll horizontally for more columns →
     </p>}
-    <div
-      data-slot="table-container"
+    <TableScroll
       className="relative w-full overflow-x-auto"
       role={scrollLabel ? "region" : undefined}
       aria-label={scrollLabel}
@@ -25,7 +25,7 @@ function Table({
         className={cn("w-full caption-bottom text-sm", className)}
         {...props}
       />
-    </div>
+    </TableScroll>
     </>
   )
 }
