@@ -60,10 +60,10 @@ const ready = await app('/ready');
 assert.equal(await ready.text(), '');
 assert.equal(ready.headers.has('set-cookie'), false);
 
-const company = `staging-${randomUUID().slice(0, 8)}`;
+const workspaceProbeReference = `workspace-probe:${randomUUID()}`;
 const companyName = 'Fictional Reflect review team';
 const headers = { 'X-Lattice-Request': '1' };
-const credentials = { company, email: inbox, password: `Reflect-${randomUUID()}` };
+const credentials = { email: inbox, password: `Reflect-${randomUUID()}` };
 await app('/api/workspace', { status: 401 });
 const seen = new Set((await mailbox('/messages'))['hydra:member'].map(message => message.id));
 await app('/api/auth/setup-link', { method: 'POST', headers, body: { action: 'send-link', email: inbox } });
@@ -99,7 +99,7 @@ try {
   assert.ok(workspace.directoryVersion, 'The persisted HR workspace loads after a new session');
   assert.equal(workspace.mailEnabled, true);
   await app('/api/auth/recover', {
-    method: 'POST', headers, anonymous: true, body: { company, email: inbox },
+    method: 'POST', headers, anonymous: true, body: { email: inbox },
   });
   messageId = await waitForMail(/^Reset your Neander Performance Reviews password$/, '/login?');
 } finally {
@@ -107,8 +107,8 @@ try {
 }
 
 await writeFile(process.argv[2], JSON.stringify({
-  auth: { status: 'passed', reference: `workspace:${company}` },
-  database: { status: 'passed', reference: `workspace:${company}` },
+  auth: { status: 'passed', reference: workspaceProbeReference },
+  database: { status: 'passed', reference: workspaceProbeReference },
   email: { status: 'passed', reference: `message:${messageId}` },
   scheduling: { status: 'passed', reference: `scheduled-recovery:${messageId}` },
   functions: { status: 'passed', reference: `outbox-delivery:${messageId}` },
