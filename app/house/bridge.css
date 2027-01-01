@@ -40,7 +40,7 @@ body [data-app-sidebar] button, body [data-side-icon] { border: none; font: inhe
 .review-body :is(.workspace-footer,.page-heading) {flex-wrap:wrap;gap:12px;}
 .review-body [data-slot="card"] { gap:16px; box-shadow:0 1px 2px #00000008; }
 .review-body :is(.action-row,.review-row) {padding-block:14px;}
-.dark :is(.login-card,.login-shell,.workspace-dialog,.notification-row) {background-color:var(--card);color:var(--foreground)}
+.dark :is(.login-card,.login-shell,.notification-row) {background-color:var(--card);color:var(--foreground)}
 @media(max-width:640px){.heading-actions {flex-wrap:wrap;} .review-body{gap:16px}}
 
 [data-auth-page] [data-ui="brand-mark"] { color:var(--product-mark-foreground); background: var(--product-mark, var(--muted)); border-radius:50%; }
@@ -70,3 +70,13 @@ body [data-slot="tabs-list"][data-variant="default"] > [data-slot="tabs-trigger"
 }
 body [data-slot="tabs-list"] > [data-slide-mark] {border-radius:6px;background:var(--segment-active);box-shadow:0 1px 2px #0002;}
 body [data-slot="tabs-list"]:not([data-slide-ready]) > [data-state="active"] {background:var(--segment-active);}
+
+/* Preserve the approved mark without clipping it to the old circular tile. */
+:is([data-ui="brand-mark"],.brand-mark):has(img[src="/product-mark.svg?v=1703ea174cae"]), img[src="/product-mark.svg?v=1703ea174cae"] { background:transparent !important; border-radius:26% !important; object-fit:contain; }
+@media (min-width: 768px) {
+  [data-heading-actions]:has([data-list-search]) {
+    flex: 1 1 auto;
+    min-width: 0;
+    justify-content: flex-end;
+  }
+}

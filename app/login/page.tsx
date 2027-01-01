@@ -1,9 +1,9 @@
 'use client';
+import AppMarkImage from "next/image";
 
 import { SignInPage } from "../house/auth";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { safeRedirect } from '@/lib/safe-redirect';
-import { Layers3 } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -107,7 +107,7 @@ export default function Login() {
     options={<button type="button" data-action="secondary" onClick={() => navigate('setup-link')}>Set up a new workspace</button>} />;
   return <main className="login-shell">
     <div className="login-column">
-      <div className="login-brand"><span data-ui="brand-mark" data-auth="" aria-hidden="true"><Layers3 /></span><span data-ui="brand-name">Neander Performance Reviews</span></div>
+      <div className="login-brand"><span data-ui="brand-mark" data-auth="" aria-hidden="true"><AppMarkImage unoptimized data-brand-mark="" src="/product-mark.svg?v=1703ea174cae" width={28} height={28} alt="" /></span><span data-ui="brand-name">Neander Performance Reviews</span></div>
       <Card className="login-card">
         <div className="login-header">
           <h1 ref={title} tabIndex={-1}>{headings[mode]}</h1>
